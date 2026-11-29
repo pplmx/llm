@@ -1,10 +1,11 @@
 import time
-import uuid
 from dataclasses import dataclass, field
 from enum import Enum, auto
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from llm.serving.ids import new_prefixed_id, new_response_id
 
 # Request-input bounds — defense-in-depth against client memory-exhaustion
 # DoS. The schema caps are a fast 422 fail BEFORE encoding;
@@ -523,7 +524,7 @@ class CompletionUsage(BaseModel):
 class CompletionResponse(BaseModel):
     """OpenAI-compatible legacy completions response."""
 
-    id: str = Field(default_factory=lambda: f"cmpl-{uuid.uuid4().hex[:12]}")
+    id: str = Field(default_factory=lambda: new_prefixed_id("cmpl-"))
     object: Literal["text_completion"] = "text_completion"
     created: int = Field(default_factory=lambda: int(time.time()))
     model: str = Field("llm", description="Model used.")
@@ -543,7 +544,7 @@ class CompletionChunkChoice(BaseModel):
 class CompletionChunk(BaseModel):
     """OpenAI-compatible streaming chunk for legacy completions."""
 
-    id: str = Field(default_factory=lambda: f"cmpl-{uuid.uuid4().hex[:12]}")
+    id: str = Field(default_factory=lambda: new_prefixed_id("cmpl-"))
     object: Literal["text_completion"] = "text_completion"
     created: int = Field(default_factory=lambda: int(time.time()))
     model: str = "llm"
@@ -571,7 +572,7 @@ class ChatCompletionChoice(BaseModel):
 class ChatCompletionResponse(BaseModel):
     """OpenAI-compatible chat completion response."""
 
-    id: str = Field(default_factory=lambda: f"chatcmpl-{uuid.uuid4().hex[:12]}")
+    id: str = Field(default_factory=lambda: new_prefixed_id("chatcmpl-"))
     object: Literal["chat.completion"] = "chat.completion"
     created: int = Field(default_factory=lambda: int(time.time()))
     model: str = Field("llm", description="Model used.")
@@ -605,7 +606,7 @@ class ChatCompletionUsage(BaseModel):
 class ChatCompletionChunk(BaseModel):
     """OpenAI-compatible streaming chunk."""
 
-    id: str = Field(default_factory=lambda: f"chatcmpl-{uuid.uuid4().hex[:12]}")
+    id: str = Field(default_factory=lambda: new_prefixed_id("chatcmpl-"))
     object: Literal["chat.completion.chunk"] = "chat.completion.chunk"
     created: int = Field(default_factory=lambda: int(time.time()))
     model: str = "llm"
@@ -672,7 +673,7 @@ class ResponsesOutputMessage(BaseModel):
     """One message item in ``response.output``."""
 
     type: Literal["message"] = "message"
-    id: str = Field(default_factory=lambda: f"msg_{uuid.uuid4().hex[:12]}")
+    id: str = Field(default_factory=lambda: new_prefixed_id("msg_"))
     status: Literal["completed", "incomplete"] = "completed"
     role: Literal["assistant"] = "assistant"
     content: list[ResponsesOutputText] = Field(..., description="The message's content parts.")
@@ -819,7 +820,7 @@ class ResponsesRequest(BaseModel):
 class ResponsesResponse(BaseModel):
     """OpenAI-compatible Responses API response object."""
 
-    id: str = Field(default_factory=lambda: f"resp_{uuid.uuid4().hex[:16]}")
+    id: str = Field(default_factory=new_response_id)
     object: Literal["response"] = "response"
     created_at: int = Field(default_factory=lambda: int(time.time()))
     model: str = "llm"

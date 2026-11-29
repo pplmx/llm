@@ -11,13 +11,14 @@ from __future__ import annotations
 import json
 import logging
 import time
-import uuid
 from collections.abc import Callable
 from typing import cast
 
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import Response
+
+from llm.serving.ids import new_request_id
 
 logger = logging.getLogger(__name__)
 
@@ -176,7 +177,7 @@ class RequestIDMiddleware(BaseHTTPMiddleware):
 
     async def dispatch(self, request: Request, call_next) -> Response:
         inbound = request.headers.get(REQUEST_ID_HEADER)
-        request_id = inbound if inbound else uuid.uuid4().hex
+        request_id = inbound if inbound else new_request_id()
         request.state.request_id = request_id
 
         start = time.perf_counter()

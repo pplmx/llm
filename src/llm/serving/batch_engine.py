@@ -5,7 +5,6 @@ import asyncio
 import hashlib
 import logging
 import threading
-import uuid
 from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -21,6 +20,7 @@ from llm.generation.sampling import (
     sample_next_token,
 )
 from llm.models.decoder import DecoderModel
+from llm.serving.ids import new_request_id
 from llm.serving.scheduler import Scheduler
 from llm.serving.schemas import GenerationRequest, RequestState, Sequence
 from llm.tokenization.tokenizer import BaseTokenizer
@@ -425,7 +425,7 @@ class ContinuousBatchingEngine:
                 "crash the forward pass"
             )
 
-        req_id = request.request_id or uuid.uuid4().hex
+        req_id = request.request_id or new_request_id()
 
         seq = Sequence(
             request_id=req_id,
