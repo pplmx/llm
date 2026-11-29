@@ -4,13 +4,10 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, TypeVar
+from typing import Any
 
 from llm.data.base import BaseDataModule
 from llm.training.tasks.base_task import TrainingTask
-
-TaskT = TypeVar("TaskT", bound=TrainingTask)
-DataModuleT = TypeVar("DataModuleT", bound=BaseDataModule)
 
 DataModuleFactory = Callable[[Any], BaseDataModule]
 
@@ -30,7 +27,7 @@ class TaskRegistry:
     def __init__(self) -> None:
         self._registry: dict[str, TaskSpec] = {}
 
-    def register(
+    def register[TaskT: TrainingTask, DataModuleT: BaseDataModule](
         self,
         name: str,
         task_cls: type[TaskT],
