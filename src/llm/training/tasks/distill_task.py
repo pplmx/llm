@@ -19,6 +19,8 @@ used by the unit tests and quick smoke runs, not by real distillation.
 
 from __future__ import annotations
 
+from typing import override
+
 import torch
 import torch.nn as nn
 
@@ -36,11 +38,13 @@ _STUDENT_SEED = 22222
 class DistillationTask(LanguageModelingTask):
     """Standard-loop LM task that distills a frozen teacher into the student."""
 
+    @override
     def supports_pipeline_parallel(self) -> bool:
         # train_step runs BOTH student and teacher logits; the pipeline stage
         # contract is a single-model loss, so PP must be refused.
         return False
 
+    @override
     def build_model(self) -> nn.Module:
         tcfg = self.config.training
         # The student is the model the optimizer updates; the teacher is a
@@ -91,6 +95,7 @@ class DistillationTask(LanguageModelingTask):
         teacher.load_state_dict(clean)
         return teacher
 
+    @override
     def build_criterion(self) -> nn.Module:
         return DistillationLoss(
             temperature=self._distill_temperature,
@@ -127,6 +132,7 @@ class DistillationTask(LanguageModelingTask):
         )
         return loss
 
+    @override
     def train_step(self, batch, model: nn.Module, criterion: nn.Module) -> tuple[torch.Tensor, dict]:
         loss = self._kd_step(batch, model, criterion)
         # ``isfinite``, not ``isnan``: ±inf is equally catastrophic and used to
@@ -140,6 +146,7 @@ class DistillationTask(LanguageModelingTask):
             "ppl": torch.exp(loss).item() if loss.item() < 20 else float("inf"),
         }
 
+    @override
     def validation_step(self, batch, model: nn.Module, criterion: nn.Module) -> tuple[torch.Tensor, dict]:
         with torch.no_grad():
             loss = self._kd_step(batch, model, criterion)

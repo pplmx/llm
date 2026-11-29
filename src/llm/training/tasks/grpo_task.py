@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, cast
+from typing import Any, cast, override
 
 import torch
 import torch.nn as nn
@@ -36,9 +36,11 @@ class GRPOTask(LanguageModelingTask):
         self._old_log_probs: torch.Tensor | None = None
         self._ref_from_checkpoint = False
 
+    @override
     def supports_pipeline_parallel(self) -> bool:
         return False
 
+    @override
     def build_model(self) -> nn.Module:
         policy = ModelFactory.from_config(self.config.model)
 
@@ -57,6 +59,7 @@ class GRPOTask(LanguageModelingTask):
 
         return policy
 
+    @override
     def build_criterion(self) -> nn.Module:
         return GRPOLoss(
             clip_eps=float(self.config.training.grpo_clip_eps),
@@ -156,6 +159,7 @@ class GRPOTask(LanguageModelingTask):
             return
         self._reference.load_state_dict(model.state_dict())
 
+    @override
     def train_step(self, batch, model: nn.Module, criterion: nn.Module) -> tuple[torch.Tensor, dict]:
         loss = self._grpo_loss(batch, model, criterion)
         return loss, {
@@ -163,6 +167,7 @@ class GRPOTask(LanguageModelingTask):
             "reward": batch["rewards"].float().mean().item(),
         }
 
+    @override
     def validation_step(self, batch, model: nn.Module, criterion: nn.Module) -> tuple[torch.Tensor, dict]:
         with torch.no_grad():
             loss = self._grpo_loss(batch, model, criterion)

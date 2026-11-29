@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, override
 
 import torch
 from torch.utils.data import DataLoader, DistributedSampler, TensorDataset
@@ -105,6 +105,7 @@ class GRPODataModule(SamplerMapDataModule):
                 f"and mixes responses from different groups. Run GRPO single-process."
             )
 
+    @override
     def train_dataloader(self, rank: int, world_size: int) -> tuple[DataLoader, DistributedSampler | None]:
         if self.train_dataset is None:
             raise ValueError("GRPO train dataset not initialized.")
@@ -116,6 +117,7 @@ class GRPODataModule(SamplerMapDataModule):
         self._guard_nonempty_train_sampler(sampler, world_size)
         return self.build_dataloader(self.train_dataset, sampler, collate_fn=self._collate), sampler
 
+    @override
     def val_dataloader(self, rank: int, world_size: int) -> tuple[DataLoader | None, DistributedSampler | None]:
         if self.train_dataset is None:
             return None, None

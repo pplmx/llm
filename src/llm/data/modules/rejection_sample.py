@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, override
 
 import torch
 from torch.utils.data import DataLoader, DistributedSampler, TensorDataset
@@ -93,6 +93,7 @@ class RejectionSampleDataModule(SamplerMapDataModule):
         inputs, labels = zip(*batch, strict=True)
         return {"input_ids": torch.stack(inputs), "labels": torch.stack(labels)}
 
+    @override
     def train_dataloader(self, rank: int, world_size: int) -> tuple[DataLoader, DistributedSampler | None]:
         if self.train_dataset is None:
             raise ValueError("Rejection-sampling train dataset not initialized.")
@@ -101,6 +102,7 @@ class RejectionSampleDataModule(SamplerMapDataModule):
         )
         return self.build_dataloader(self.train_dataset, sampler, collate_fn=self._collate), sampler
 
+    @override
     def val_dataloader(self, rank: int, world_size: int) -> tuple[DataLoader | None, DistributedSampler | None]:
         if self.train_dataset is None:
             return None, None

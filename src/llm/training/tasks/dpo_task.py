@@ -1,4 +1,4 @@
-from typing import Any
+from typing import Any, override
 
 import torch
 import torch.nn as nn
@@ -28,6 +28,7 @@ class DPOTask(LanguageModelingTask):
         self.beta = getattr(config.training, "dpo_beta", 0.1)
         self._ref_from_checkpoint = False
 
+    @override
     def build_model(self) -> nn.Module:
         policy_model = super().build_model()
 
@@ -93,6 +94,7 @@ class DPOTask(LanguageModelingTask):
             return
         self.ref_model.load_state_dict(model.state_dict())
 
+    @override
     def train_step(self, batch: dict[str, Any], model: nn.Module, criterion: nn.Module) -> tuple[torch.Tensor, dict]:
         chosen_input_ids = batch["chosen_input_ids"]
         chosen_labels = batch["chosen_labels"]
@@ -156,6 +158,7 @@ class DPOTask(LanguageModelingTask):
 
         return loss, metrics
 
+    @override
     def validation_step(
         self, batch: dict[str, Any], model: nn.Module, criterion: nn.Module
     ) -> tuple[torch.Tensor, dict]:

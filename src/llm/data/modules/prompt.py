@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import override
+
 from torch.utils.data import DistributedSampler
 
 from llm.data.datasets.prompt import PromptDataset
@@ -30,6 +32,7 @@ class PromptDataModule(SamplerMapDataModule):
         else:
             self.train_dataset, self.val_dataset = TokenizedMapDataModule.split_train_val(full_dataset)
 
+    @override
     def train_dataloader(self, rank: int, world_size: int):
         if self.train_dataset is None:
             raise ValueError("Train dataset not initialized.")
@@ -41,6 +44,7 @@ class PromptDataModule(SamplerMapDataModule):
         loader = self.build_dataloader(self.train_dataset, sampler, collate_fn=collate_prompts)
         return loader, sampler
 
+    @override
     def val_dataloader(self, rank: int, world_size: int):
         if self.val_dataset is None:
             return None, None

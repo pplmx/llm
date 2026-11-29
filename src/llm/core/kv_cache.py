@@ -7,7 +7,7 @@ during token generation, significantly improving inference performance.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, override
 
 import torch
 from torch import Tensor
@@ -358,6 +358,7 @@ class FunctionalKVCache(KVCache):
         self._k_parts: list[Tensor] = []
         self._v_parts: list[Tensor] = []
 
+    @override
     def update(self, k_new: Tensor, v_new: Tensor) -> tuple[Tensor, Tensor]:
         """Return ``(k_all, v_all)`` for the whole history INCLUDING the new tokens.
 
@@ -383,6 +384,7 @@ class FunctionalKVCache(KVCache):
         # keeping it would suggest a guaranteed behaviour that does not exist.
         return k_all, v_all
 
+    @override
     def reset(self) -> None:
         """Drop all cached history."""
         self._k_parts.clear()

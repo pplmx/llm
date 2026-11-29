@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Any, override
 
 import torch
 import torch.distributed as dist
@@ -158,6 +158,7 @@ class StreamingTextDataModule(StreamDataModule):
         )
         return loader, val_sampler
 
+    @override
     def get_checkpoint_state(self) -> dict | None:
         shards = self.stream_data_state.to_dict()
         # Only rank 0 persists the checkpoint (CheckpointManager ignores other
@@ -178,6 +179,7 @@ class StreamingTextDataModule(StreamDataModule):
             "stream_source": source_fingerprint_from_config(self.config.data),
         }
 
+    @override
     def load_checkpoint_state(self, state: dict | None) -> None:
         if not state:
             return

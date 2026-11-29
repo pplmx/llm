@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from typing import cast
+from typing import cast, override
 
 import torch
 import torch.nn as nn
@@ -25,11 +25,13 @@ class MultimodalTask(LanguageModelingTask):
     merged modal+text sequence.
     """
 
+    @override
     def supports_pipeline_parallel(self) -> bool:
         # train_step feeds both input_ids and modal_embeds; the pipeline stage
         # contract is a single-model loss, so PP must be refused.
         return False
 
+    @override
     def build_model(self) -> nn.Module:
         decoder = cast(DecoderModel, ModelFactory.from_config(self.config.model))
         # Trainable-tower mode (ROADMAP 12.1 slice 2): the vision encoder is
@@ -52,6 +54,7 @@ class MultimodalTask(LanguageModelingTask):
             encoder=encoder,
         )
 
+    @override
     def build_criterion(self) -> nn.Module:
         return nn.CrossEntropyLoss(ignore_index=-100)
 
@@ -73,6 +76,7 @@ class MultimodalTask(LanguageModelingTask):
             shift_labels.view(-1),
         )
 
+    @override
     def train_step(self, batch, model: nn.Module, criterion: nn.Module) -> tuple[torch.Tensor, dict]:
         loss = self._multimodal_loss(batch, model, criterion)
         return loss, {
@@ -80,6 +84,7 @@ class MultimodalTask(LanguageModelingTask):
             "ppl": math.exp(loss.item()) if loss.item() < 20 else float("inf"),
         }
 
+    @override
     def validation_step(self, batch, model: nn.Module, criterion: nn.Module) -> tuple[torch.Tensor, dict]:
         with torch.no_grad():
             loss = self._multimodal_loss(batch, model, criterion)

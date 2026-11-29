@@ -15,7 +15,7 @@ data/encoder contract spike.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, override
 
 import torch
 from torch.utils.data import DataLoader, DistributedSampler, TensorDataset
@@ -293,6 +293,7 @@ class MultimodalDataModule(SamplerMapDataModule):
             "modal_embeds": torch.stack(embeds),
         }
 
+    @override
     def train_dataloader(self, rank: int, world_size: int) -> tuple[DataLoader, DistributedSampler | None]:
         if self.train_dataset is None:
             raise ValueError("Train dataset not initialized.")
@@ -301,6 +302,7 @@ class MultimodalDataModule(SamplerMapDataModule):
         )
         return self.build_dataloader(self.train_dataset, sampler, collate_fn=self._collate), sampler
 
+    @override
     def val_dataloader(self, rank: int, world_size: int) -> tuple[DataLoader | None, DistributedSampler | None]:
         # Must serve the disjoint ``val_dataset`` split, not ``train_dataset``
         #: the base ``SamplerMapDataModule.val_dataloader`` does,

@@ -20,7 +20,7 @@ and the standard language-modelling loop; it is fully CPU-verifiable with a
 synthetic directional e2e.
 """
 
-from typing import Any
+from typing import Any, override
 
 import torch
 import torch.nn as nn
@@ -38,6 +38,7 @@ class SimPOTask(LanguageModelingTask):
         self.gamma = getattr(config.training, "simpo_gamma", 0.0)
         self.lmbda = getattr(config.training, "simpo_lambda", 1.0)
 
+    @override
     def train_step(self, batch: dict[str, Any], model: nn.Module, criterion: nn.Module) -> tuple[torch.Tensor, dict]:
         chosen_input_ids = batch["chosen_input_ids"]
         chosen_labels = batch["chosen_labels"]
@@ -71,6 +72,7 @@ class SimPOTask(LanguageModelingTask):
         }
         return loss, metrics
 
+    @override
     def validation_step(
         self, batch: dict[str, Any], model: nn.Module, criterion: nn.Module
     ) -> tuple[torch.Tensor, dict]:
