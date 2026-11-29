@@ -173,6 +173,35 @@ apply_to_config(cfg.data, MY_CORPUS)
 The four HF fields are all you need for any HF-streaming-compatible
 dataset.
 
+## Compressed corpora
+
+Local corpora can be gzip, bzip2, xz or zstd compressed — no
+pre-decompression step, and no suffix to declare. Every local reader
+(`TextDataset`, `SFTDataset`, `DPODataset`, `RewardDataset`,
+`PromptDataset` and `LocalLineTextSource`) goes through
+`llm.data.compressed.open_text`, which sniffs the container's magic
+bytes and hands back a text-mode handle:
+
+```bash
+# All of these just work; the extension does not have to match.
+uv run llm train --task lm --config-path cfg.yaml        # data.dataset_path: corpus.txt.zst
+uv run llm train --task sft --config-path sft.yaml       # data.dataset_path: sft.jsonl.gz
+uv run llm train --task stream_lm --config-path stream.yaml
+# stream.yaml sets data.data_source: local and
+# data.dataset_path: shards/shard-00000.jsonl (gzipped in place — still fine).
+```
+
+Detection is by content, not by name, because corpora directories
+routinely contain shards whose extension and actual container disagree.
+zstd support comes from Python 3.14's `compression.zstd`, so it costs no
+third-party dependency; a build without that module raises an
+`ImportError` naming the file rather than decoding compressed bytes as
+text and dying inside the tokenizer.
+
+> The dedup seen-hashes file (`data.seen_hashes_path`) stays plain text:
+> it is appended to across runs and hashed line-by-line, so compressing it
+> would defeat the point.
+
 ## Source fingerprints and resume safety
 
 `HFStreamTextSource` and `LocalLineTextSource` both expose a

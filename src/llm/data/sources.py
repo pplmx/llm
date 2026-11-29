@@ -12,6 +12,7 @@ from importlib import import_module
 from pathlib import Path
 from typing import Any
 
+from llm.data.compressed import open_text
 from llm.runtime.plugins import load_entry_point_registry
 from llm.runtime.registry import Registry
 
@@ -55,7 +56,7 @@ class LocalLineTextSource(TextSource):
     def iter_texts(self, skip: int = 0) -> Iterator[str]:
         skipped = 0
         emitted = 0
-        with self.file_path.open(encoding="utf-8") as handle:
+        with open_text(self.file_path) as handle:
             for line in handle:
                 stripped = line.strip()
                 if not stripped:

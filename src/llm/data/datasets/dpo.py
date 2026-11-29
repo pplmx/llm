@@ -6,6 +6,7 @@ from typing import Any
 import torch
 from torch.utils.data import Dataset
 
+from llm.data.compressed import open_text
 from llm.tokenization.tokenizer import BaseTokenizer
 
 logger = logging.getLogger(__name__)
@@ -57,7 +58,7 @@ class DPODataset(Dataset):
 
         data = []
         try:
-            with self.file_path.open(encoding="utf-8") as f:
+            with open_text(self.file_path) as f:
                 for line in f:
                     if line.strip():
                         item = json.loads(line)

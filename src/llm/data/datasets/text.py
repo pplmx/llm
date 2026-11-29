@@ -4,6 +4,7 @@ from pathlib import Path
 import torch
 from torch.utils.data import DataLoader, Dataset
 
+from llm.data.compressed import open_text
 from llm.tokenization.tokenizer import BaseTokenizer
 
 logger = logging.getLogger(__name__)
@@ -83,7 +84,7 @@ class TextDataset(Dataset):
 
         # Read and tokenize the entire text file
         try:
-            with Path(self.file_path).open(encoding="utf-8") as f:
+            with open_text(self.file_path) as f:
                 text_content = f.read()
         except FileNotFoundError:
             raise FileNotFoundError(f"Data file not found: {self.file_path}")

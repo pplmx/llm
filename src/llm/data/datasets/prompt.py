@@ -8,6 +8,8 @@ from pathlib import Path
 
 from torch.utils.data import Dataset
 
+from llm.data.compressed import open_text
+
 logger = logging.getLogger(__name__)
 
 
@@ -22,7 +24,7 @@ class PromptDataset(Dataset):
         self.prompts: list[str] = []
         skipped = 0
         try:
-            with self.file_path.open(encoding="utf-8") as handle:
+            with open_text(self.file_path) as handle:
                 for line in handle:
                     if not line.strip():
                         continue
