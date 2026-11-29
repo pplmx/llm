@@ -204,7 +204,7 @@ def test_no_library_code_seeds_the_global_torch_rng():
             continue
         if "fork_rng" in source:
             continue  # scoped — fine
-        offenders = re.findall(r"^.*torch\.manual_seed\(.*$", source, re.M)
+        offenders = re.findall(r"^.*torch\.manual_seed\(.*$", source, re.MULTILINE)
         problems.append(f"{path.name}: {offenders[0].strip()[:70]}")
     assert not problems, "task code seeds the global RNG without fork_rng:\n  " + "\n  ".join(problems)
 

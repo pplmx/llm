@@ -139,7 +139,7 @@ def test_roundtrip_q8_within_quantizer_error(roundtrip_config, tmp_path):
     recovered = _state_dict_tensors(restored.state_dict())
 
     for name in original:
-        if recovered[name].shape[-1] == 1 and name not in ("lm_head.weight",):
+        if recovered[name].shape[-1] == 1 and name != "lm_head.weight":
             # scalar-ish rows quantize coarse; give the block error bound
             max_abs = float(original[name].abs().max())
             bound = max(1e-3, max_abs / 254.0 + max_abs / 2048.0 + 1e-4)

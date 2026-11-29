@@ -52,7 +52,7 @@ def _all_docs() -> list[pathlib.Path]:
 
 
 def _yaml_blocks(text: str) -> list[str]:
-    return re.findall(r"```ya?ml\n(.*?)```", text, re.S)
+    return re.findall(r"```ya?ml\n(.*?)```", text, re.DOTALL)
 
 
 def test_no_doc_yaml_block_uses_an_unknown_training_key() -> None:
@@ -116,7 +116,7 @@ def _python_blocks() -> list[tuple[pathlib.Path, str]]:
     blocks: list[tuple[pathlib.Path, str]] = []
     for path in _all_docs():
         text = path.read_text(encoding="utf-8", errors="ignore")
-        blocks.extend((path, match.group(1)) for match in re.finditer(r"```python\n(.*?)```", text, re.S))
+        blocks.extend((path, match.group(1)) for match in re.finditer(r"```python\n(.*?)```", text, re.DOTALL))
     return blocks
 
 
@@ -133,7 +133,7 @@ def test_documented_llm_imports_resolve() -> None:
 
     problems: list[str] = []
     for path, block in _python_blocks():
-        for match in re.finditer(r"^from (llm[\w.]*) import ([\w, ]+)$", block, re.M):
+        for match in re.finditer(r"^from (llm[\w.]*) import ([\w, ]+)$", block, re.MULTILINE):
             module_name, names = match.group(1), match.group(2)
             try:
                 module = importlib.import_module(module_name)
@@ -263,7 +263,7 @@ def _python_blocks() -> list[tuple[pathlib.Path, str]]:
     return [
         (path, block)
         for path in _all_docs()
-        for block in re.findall(r"```python\n(.*?)```", path.read_text(errors="ignore"), re.S)
+        for block in re.findall(r"```python\n(.*?)```", path.read_text(errors="ignore"), re.DOTALL)
     ]
 
 

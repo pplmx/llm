@@ -34,7 +34,7 @@ _DOCS = pathlib.Path(__file__).resolve().parents[1] / "docs"
 # passed over zero documents.
 assert _DOCS.is_dir(), f"docs directory not found at {_DOCS}"
 
-_PYTHON_BLOCK = re.compile(r"```python\n(.*?)```", re.S)
+_PYTHON_BLOCK = re.compile(r"```python\n(.*?)```", re.DOTALL)
 
 
 def _enforced_docs() -> list[pathlib.Path]:

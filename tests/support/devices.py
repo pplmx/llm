@@ -104,7 +104,7 @@ def all_devices() -> list[torch.device]:
     on this list.
     """
     gpus = all_gpu_devices()
-    return gpus if gpus else [torch.device("cpu")]
+    return gpus or [torch.device("cpu")]
 
 
 def cuda_device_strings() -> list[str]:

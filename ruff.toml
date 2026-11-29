@@ -10,6 +10,11 @@ select = [
     "ARG001",
     "PT",
     "N",
+    # Modern-idiom lint (refurb). Added once the tree was clean of it, so it
+    # holds the line rather than reporting a backlog: it is what keeps
+    # `x if x else y`, single-item membership tests, `re.S`/`re.M` aliases and
+    # per-item `write` loops from creeping back in.
+    "FURB",
     # Domain-specific
     "FAST", "ASYNC",
     "BLE", "PERF",

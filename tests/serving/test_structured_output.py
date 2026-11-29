@@ -49,7 +49,7 @@ def _accepts(text: str) -> bool:
 )
 def test_valid_json_is_accepted(text):
     assert _accepts(text), f"the grammar rejected valid JSON: {text!r}"
-    assert json.loads(text) is not None or text in ("null",)
+    assert json.loads(text) is not None or text == "null"
 
 
 @pytest.mark.parametrize(

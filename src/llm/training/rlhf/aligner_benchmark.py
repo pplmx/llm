@@ -271,8 +271,7 @@ def run_ppo(
     if not getattr(config.data, "dataset_path", None):
         config.data.dataset_path = str(Path(tempfile.mkdtemp(prefix="ppo_bench_")) / "prompts.jsonl")
     with Path(config.data.dataset_path).open("w", encoding="utf-8") as fp:
-        for prompt in prompts:
-            fp.write(json.dumps({"prompt": prompt}) + "\n")
+        fp.writelines(json.dumps({"prompt": prompt}) + "\n" for prompt in prompts)
     # Force a SHORT rollout: the config default response length is far too
     # long for a tiny-CPU benchmark and would overrun the model's positional
     # cache during autoregression (prompt + response must fit max_seq_len).

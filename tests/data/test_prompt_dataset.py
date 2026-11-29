@@ -12,8 +12,7 @@ from llm.data.datasets.prompt import PromptDataset
 
 def _write_jsonl(path, lines: list[dict]):
     with Path(path).open("w", encoding="utf-8") as f:
-        for item in lines:
-            f.write(json.dumps(item) + "\n")
+        f.writelines(json.dumps(item) + "\n" for item in lines)
 
 
 class TestPromptDataset:

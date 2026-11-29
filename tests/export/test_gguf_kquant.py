@@ -586,7 +586,7 @@ def test_foreign_import_kquant_within_quantizer_error(tmp_path, kquant):
     assert set(original) == set(recovered)
 
     for name in original:
-        if name in ("token_embeddings.weight",):  # sanity — never quantized
+        if name == "token_embeddings.weight":  # sanity — never quantized
             continue
         max_abs = float(original[name].abs().max())
         # Block quantum: Q6_K covers 2*max_abs in 64 levels (<= max_abs/31),

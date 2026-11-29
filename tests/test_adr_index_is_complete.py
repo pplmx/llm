@@ -23,7 +23,7 @@ INDEX = ADR_DIR / "README.md"
 # ``template.md`` is a skeleton, not a decision; README is the index itself.
 _NOT_ADRS = {"README.md", "template.md"}
 
-_INDEX_LINK = re.compile(r"^- \[ADR-\d{3}: [^\]]+\]\(([\w.-]+\.md)\)$", re.M)
+_INDEX_LINK = re.compile(r"^- \[ADR-\d{3}: [^\]]+\]\(([\w.-]+\.md)\)$", re.MULTILINE)
 
 
 def _adr_files() -> set[str]:

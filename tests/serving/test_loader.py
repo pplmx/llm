@@ -454,11 +454,11 @@ class TestTheDummyPathForwardsEveryArchitectureKnob:
         source = (pathlib.Path(__file__).resolve().parents[2] / "src" / "llm" / "serving" / "loader.py").read_text(
             encoding="utf-8"
         )
-        calls = re.findall(r"ModelFactory\.build\(\s*\"decoder\",(.*?)\n\s*\)", source, re.S)
+        calls = re.findall(r"ModelFactory\.build\(\s*\"decoder\",(.*?)\n\s*\)", source, re.DOTALL)
         assert len(calls) == 2, f"expected the dummy and checkpoint builders, found {len(calls)}"
 
         def kwargs(block: str) -> set[str]:
-            return {m.group(1) for m in re.finditer(r"^\s*([a-z_]+)=", block, re.M)}
+            return {m.group(1) for m in re.finditer(r"^\s*([a-z_]+)=", block, re.MULTILINE)}
 
         dummy = next(b for b in calls if "tokenizer.vocab_size" in b)
         checkpoint = next(b for b in calls if "serving_config." in b)
