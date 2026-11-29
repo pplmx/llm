@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import operator
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, override
 
 import torch
 
@@ -145,6 +145,7 @@ class MetricsLogger(Callback):
     A simple callback to log metrics at the end of each epoch.
     """
 
+    @override
     def on_epoch_end(self, epoch: int, logs: dict[str, Any] | None = None):
         if self.engine.rank == 0 and logs:
             log_message = f"Epoch {epoch + 1} Metrics: "
@@ -211,6 +212,7 @@ class EarlyStopping(Callback):
         self.monitor_op = operator.gt
         self.min_delta = self._min_delta
 
+    @override
     def get_checkpoint_state(self) -> dict[str, Any] | None:
         """Persist the patience counter and best value across a resume.
 
@@ -226,6 +228,7 @@ class EarlyStopping(Callback):
             }
         }
 
+    @override
     def load_checkpoint_state(self, state: dict[str, Any] | None) -> None:
         """Restore patience/best from a resumed checkpoint.
 
@@ -244,6 +247,7 @@ class EarlyStopping(Callback):
         if stored.get("best_value") is not None:
             self.best_value = stored["best_value"]
 
+    @override
     def on_train_start(self, logs: dict[str, Any] | None = None):
         # On a fresh run start from zero; on a resume keep the restored
         # patience/best so a run that has almost stopped keeps the pressure.
@@ -254,6 +258,7 @@ class EarlyStopping(Callback):
         if self.verbose and self.engine.rank == 0:
             self.engine.logger.info(f"EarlyStopping: Monitoring '{self.monitor}' with patience {self.patience}.")
 
+    @override
     def on_epoch_end(self, epoch: int, logs: dict[str, Any] | None = None):
         if logs is None:
             return
@@ -291,6 +296,7 @@ class TensorBoardLogger(Callback):
         self.log_dir = log_dir
         self.writer: SummaryWriter | None = None
 
+    @override
     def on_train_start(self, logs: dict[str, Any] | None = None):
         if self.engine.rank == 0:
             # ``self.log_dir`` is the FULL destination: the caller (train.py)
@@ -336,6 +342,7 @@ class TensorBoardLogger(Callback):
             ) from exc
         return SummaryWriter(log_path)
 
+    @override
     def on_epoch_end(self, epoch: int, logs: dict[str, Any] | None = None):
         if self.engine.rank == 0 and self.writer and logs:
             for key, value in logs.items():
@@ -361,6 +368,7 @@ class TensorBoardLogger(Callback):
                 lr = self.engine.optimizer.param_groups[0]["lr"]
                 self.writer.add_scalar("Epoch/LearningRate", lr, epoch)
 
+    @override
     def on_train_step_end(
         self,
         epoch: int,
@@ -386,6 +394,7 @@ class TensorBoardLogger(Callback):
                 if isinstance(value, int | float):
                     self.writer.add_scalar(f"Batch/{key}", value, global_step)
 
+    @override
     def on_train_end(self, logs: dict[str, Any] | None = None):
         if self.engine.rank == 0 and self.writer:
             self.writer.close()
@@ -418,6 +427,7 @@ class EvaluationCallback(Callback):
         # otherwise re-trigger eval once per micro batch.
         self._last_eval_step = 0
 
+    @override
     def get_checkpoint_state(self) -> dict[str, Any] | None:
         """Persist the last-evaluated optimizer step across a resume.
 
@@ -427,6 +437,7 @@ class EvaluationCallback(Callback):
         before the checkpoint). Periodicity is preserved on resume."""
         return {"periodic_eval": {"last_eval_step": self._last_eval_step}}
 
+    @override
     def load_checkpoint_state(self, state: dict[str, Any] | None) -> None:
         """Restore the last-evaluated step from a resumed checkpoint."""
         if not state:
@@ -436,6 +447,7 @@ class EvaluationCallback(Callback):
             return
         self._last_eval_step = int(stored.get("last_eval_step", self._last_eval_step))
 
+    @override
     def on_train_step_end(
         self,
         epoch: int,
@@ -486,6 +498,7 @@ class LRSchedulerCallback(Callback):
     Callback to log learning rate at each step and epoch end.
     """
 
+    @override
     def on_train_step_end(
         self,
         epoch: int,
@@ -518,6 +531,7 @@ class LRSchedulerCallback(Callback):
                     if isinstance(cb, TensorBoardLogger) and cb.writer:
                         cb.writer.add_scalar("Batch/LearningRate", current_lr, global_step)
 
+    @override
     def on_epoch_end(self, epoch: int, logs: dict[str, Any] | None = None):
         optimizer = self.engine.optimizer
         if optimizer is None:
@@ -606,9 +620,11 @@ class AdaLoRAPruningCallback(Callback):
                 alpha=self.adalora_ema_alpha,
             )
 
+    @override
     def on_train_start(self, logs: dict[str, Any] | None = None):
         self._ensure_tracker()
 
+    @override
     def on_optimizer_step(
         self,
         epoch: int,
@@ -626,6 +642,7 @@ class AdaLoRAPruningCallback(Callback):
             return
         self._tracker.update()
 
+    @override
     def on_train_step_end(
         self,
         epoch: int,
@@ -698,11 +715,13 @@ class AdaLoRAPruningCallback(Callback):
                 mean_rank = sum(ranks) / len(ranks)
                 self.engine.logger.info(f"adalora/effective_rank={mean_rank:.1f}")
 
+    @override
     def get_checkpoint_state(self) -> dict[str, Any] | None:
         if self._tracker is None:
             return None
         return self._tracker.state_dict()
 
+    @override
     def load_checkpoint_state(self, state: dict[str, Any] | None) -> None:
         # Build the tracker here if needed: the engine calls load_extra_state
         # during __init__, which is BEFORE on_train_start creates the tracker
@@ -772,6 +791,7 @@ class PEFTAdapterCheckpointCallback(Callback):
         self.peft_kwargs: dict[str, Any] = dict(peft_kwargs or {})
         self.peft_save_path = Path(peft_save_path) if peft_save_path is not None else None
 
+    @override
     def on_train_end(self, logs: dict[str, Any] | None = None) -> None:
         """Write the adapter sidecar. No-op when not configured.
 
@@ -817,6 +837,7 @@ class PEFTAdapterCheckpointCallback(Callback):
                     f"Main checkpoint is unaffected. Path={self.peft_save_path}"
                 )
 
+    @override
     def get_checkpoint_state(self) -> dict[str, Any] | None:
         """Stash the sidecar path in the main checkpoint's ``extra_state``.
 
@@ -828,6 +849,7 @@ class PEFTAdapterCheckpointCallback(Callback):
             return None
         return {"peft_save_path": str(self.peft_save_path)}
 
+    @override
     def load_checkpoint_state(self, state: dict[str, Any] | None) -> None:
         """Restore the sidecar path from a resumed checkpoint."""
         if state is None:

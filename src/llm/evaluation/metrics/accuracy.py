@@ -1,4 +1,5 @@
 from importlib import import_module
+from typing import override
 
 from llm.evaluation.metrics.base import BaseMetric
 
@@ -8,6 +9,7 @@ class AccuracyMetric(BaseMetric):
 
     name = "accuracy"
 
+    @override
     def compute(self, predictions: list, references: list) -> dict:
         """Compute accuracy."""
         if len(predictions) != len(references):
@@ -52,6 +54,7 @@ class F1Metric(BaseMetric):
     def __init__(self, average: str = "macro"):
         self.average = average
 
+    @override
     def compute(self, predictions: list, references: list) -> dict:
         """Compute F1 score using sklearn.
 

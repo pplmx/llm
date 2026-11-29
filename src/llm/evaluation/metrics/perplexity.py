@@ -1,3 +1,5 @@
+from typing import override
+
 import torch
 from torch.nn import functional
 
@@ -25,6 +27,7 @@ class PerplexityMetric(BaseMetric):
         """
         self.ignore_index = ignore_index
 
+    @override
     def compute(self, predictions: torch.Tensor | list, references: torch.Tensor | list) -> dict:
         """Compute perplexity.
 

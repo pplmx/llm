@@ -1,3 +1,5 @@
+from typing import override
+
 import torch
 import torch.nn as nn
 import torch.optim as optim
@@ -10,9 +12,11 @@ from llm.training.tasks.base_task import TrainingTask
 class RegressionTask(TrainingTask):
     """Synthetic regression demo task using the registered regression_mlp builder."""
 
+    @override
     def build_model(self) -> nn.Module:
         return ModelFactory.from_config(self.config.model, model_type="regression_mlp")
 
+    @override
     def build_optimizer(self, model: nn.Module) -> optim.Optimizer:
         return optim.AdamW(
             model.parameters(),
@@ -21,6 +25,7 @@ class RegressionTask(TrainingTask):
             fused=torch.cuda.is_available(),
         )
 
+    @override
     def build_scheduler(self, optimizer: optim.Optimizer) -> LRScheduler | None:
         scheduler_map = {
             "cosine": optim.lr_scheduler.CosineAnnealingLR(
@@ -44,15 +49,18 @@ class RegressionTask(TrainingTask):
             )
         return scheduler
 
+    @override
     def build_criterion(self) -> nn.Module:
         return nn.MSELoss()
 
+    @override
     def train_step(self, batch, model: nn.Module, criterion: nn.Module) -> tuple[torch.Tensor, dict]:
         data, target = batch
         output = model(data)
         loss = criterion(output, target)
         return loss, {"loss": loss.item()}
 
+    @override
     def validation_step(self, batch, model: nn.Module, criterion: nn.Module) -> tuple[torch.Tensor, dict]:
         data, target = batch
         output = model(data)

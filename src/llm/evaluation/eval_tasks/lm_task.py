@@ -1,5 +1,5 @@
 from itertools import batched
-from typing import cast
+from typing import cast, override
 
 import torch
 
@@ -70,6 +70,7 @@ class LMTask(BaseTask):
             max_seq_len=self.max_seq_len,
         )
 
+    @override
     def prepare_data(self, split: str):
         # ``split`` is part of the BaseTask contract but a single-corpus LM
         # task has exactly one (validation) dataset, so train/val/test are
@@ -83,6 +84,7 @@ class LMTask(BaseTask):
 
         return inputs, references
 
+    @override
     def predict(self, model, inputs: list):
         results = []
         # Pad every batch to the GLOBAL max sequence length (not the

@@ -5,7 +5,7 @@ Trains a reward model that scores responses given prompts.
 Uses Bradley-Terry loss for preference comparison.
 """
 
-from typing import Any
+from typing import Any, override
 
 import torch
 import torch.nn as nn
@@ -104,6 +104,7 @@ class RewardTask(TrainingTask):
     def __init__(self, config: Any, data_module: Any):
         super().__init__(config, data_module)
 
+    @override
     def build_model(self) -> nn.Module:
         """Build the RewardModel."""
         base_model = ModelFactory.from_config(
@@ -114,6 +115,7 @@ class RewardTask(TrainingTask):
             raise TypeError(f"reward base model must be a DecoderModel, got {type(base_model).__name__}")
         return RewardModel(base_model)
 
+    @override
     def build_optimizer(self, model: nn.Module) -> optim.Optimizer:
         param_groups = [
             {
@@ -129,6 +131,7 @@ class RewardTask(TrainingTask):
             fused=torch.cuda.is_available(),
         )
 
+    @override
     def build_scheduler(self, optimizer: optim.Optimizer) -> LRScheduler | None:
         scheduler_type = self.config.training.scheduler_type
 
@@ -170,10 +173,12 @@ class RewardTask(TrainingTask):
             )
         return main_scheduler
 
+    @override
     def build_criterion(self) -> nn.Module:
         """Criterion is embedded in train_step, return dummy."""
         return nn.Identity()
 
+    @override
     def train_step(
         self,
         batch: dict[str, Any],
@@ -219,6 +224,7 @@ class RewardTask(TrainingTask):
 
         return loss, metrics
 
+    @override
     def validation_step(
         self,
         batch: dict[str, Any],

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, override
 
 import torch
 import torch.nn as nn
@@ -36,43 +36,53 @@ class PPOTask(TrainingTask):
         self.tokenizer: BaseTokenizer | None = None
         self._lm_helper = LanguageModelingTask(config, data_module)
 
+    @override
     def build_model(self) -> nn.Module:
         return self._lm_helper.build_model()
 
+    @override
     def build_optimizer(self, model: nn.Module) -> optim.Optimizer:
         return self._lm_helper.build_optimizer(model)
 
+    @override
     def build_scheduler(self, optimizer: optim.Optimizer) -> LRScheduler | None:
         return self._lm_helper.build_scheduler(optimizer)
 
+    @override
     def build_criterion(self) -> nn.Module:
         return nn.Identity()
 
+    @override
     def train_step(self, batch, model: nn.Module, criterion: nn.Module) -> tuple[torch.Tensor, dict]:
         raise RuntimeError("PPOTask uses run_training() instead of train_step().")
 
+    @override
     def validation_step(self, batch, model: nn.Module, criterion: nn.Module) -> tuple[torch.Tensor, dict]:
         raise RuntimeError("PPOTask uses run_training() instead of validation_step().")
 
     def _load_tokenizer(self) -> BaseTokenizer:
         return TokenizerFactory.from_data_config(self.config.data)
 
+    @override
     def get_resume_optimizer(self) -> optim.Optimizer | None:
         if self.ppo_trainer is None:
             return None
         return self.ppo_trainer.optimizer
 
+    @override
     def get_checkpoint_state(self) -> dict[str, Any] | None:
         if self.ppo_trainer is None:
             return None
         ppo_state = self.ppo_trainer.get_checkpoint_state()
         return {"ppo": ppo_state} if ppo_state else None
 
+    @override
     def load_checkpoint_state(self, state: dict[str, Any] | None) -> None:
         if self.ppo_trainer is None or not state:
             return
         self.ppo_trainer.load_checkpoint_state(state.get("ppo"))
 
+    @override
     def on_checkpoint_loaded(self, model: nn.Module) -> None:
         """Forward the engine's post-load hook to the PPO trainer.
 
@@ -108,6 +118,7 @@ class PPOTask(TrainingTask):
 
         return reward_model
 
+    @override
     def prepare_training(self, engine: TrainingEngine) -> None:
         self.tokenizer = self._load_tokenizer()
         # Keep the DDP wrapper on the policy: the trainer's forwards
@@ -127,6 +138,7 @@ class PPOTask(TrainingTask):
             device=engine.device,
         )
 
+    @override
     def run_training(self, engine: TrainingEngine) -> None:
         if self.ppo_trainer is None:
             raise RuntimeError("prepare_training() must be called before run_training().")

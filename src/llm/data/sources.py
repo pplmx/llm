@@ -10,7 +10,7 @@ import re
 from collections.abc import Callable, Iterator
 from importlib import import_module
 from pathlib import Path
-from typing import Any
+from typing import Any, override
 
 from llm.data.compressed import open_text
 from llm.runtime.plugins import load_entry_point_registry
@@ -47,12 +47,14 @@ class LocalLineTextSource(TextSource):
         if not self.file_path.exists():
             raise FileNotFoundError(f"File not found: {self.file_path}")
 
+    @override
     def source_fingerprint(self) -> dict[str, Any]:
         return {
             "type": "local",
             "dataset_path": str(self.file_path.resolve()),
         }
 
+    @override
     def iter_texts(self, skip: int = 0) -> Iterator[str]:
         skipped = 0
         emitted = 0
@@ -101,6 +103,7 @@ class HFStreamTextSource(TextSource):
         self.text_column = text_column
         self.dataset_config = dataset_config
 
+    @override
     def source_fingerprint(self) -> dict[str, Any]:
         return {
             "type": "hf",
@@ -110,6 +113,7 @@ class HFStreamTextSource(TextSource):
             "text_column": self.text_column,
         }
 
+    @override
     def iter_texts(self, skip: int = 0) -> Iterator[str]:
         try:
             datasets = import_module("datasets")
@@ -309,6 +313,7 @@ class DedupTextSource(TextSource):
             return dist.get_rank() == 0
         return True
 
+    @override
     def iter_texts(self, skip: int = 0) -> Iterator[str]:
         # The ``skip`` contract is the one StreamingTextDataset relies on
         # for checkpoint resume: "skip the first ``skip`` records *of this
@@ -421,6 +426,7 @@ class DedupTextSource(TextSource):
                 continue
             yield text
 
+    @override
     def source_fingerprint(self) -> dict[str, Any]:
         fp: dict[str, Any] = {
             "type": "dedup",

@@ -1,4 +1,5 @@
 from importlib import import_module
+from typing import override
 
 from llm.evaluation.metrics.base import BaseMetric
 
@@ -60,6 +61,7 @@ class RougeMetric(BaseMetric):
             ) from exc
         return rouge_scorer.RougeScorer(rouge_types, use_stemmer=True)
 
+    @override
     def compute(self, predictions: list, references: list) -> dict:
         # Empty inputs — nothing to score, and we shouldn't require the
         # optional dependency just to short-circuit. Every sibling metric
@@ -98,6 +100,7 @@ class BleuMetric(BaseMetric):
 
     name = "bleu"
 
+    @override
     def compute(self, predictions: list, references: list) -> dict:
         # Empty inputs — nothing to score, and we shouldn't require the
         # optional dependency just to short-circuit. sacrebleu raises a raw
@@ -141,6 +144,7 @@ class ChrFMetric(BaseMetric):
 
     name = "chrf"
 
+    @override
     def compute(self, predictions: list, references: list) -> dict:
         # Empty inputs — nothing to score, and we shouldn't require the
         # optional dependency just to short-circuit. sacrebleu raises a raw

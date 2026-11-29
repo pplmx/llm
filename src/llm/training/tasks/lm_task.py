@@ -1,4 +1,5 @@
 import logging
+from typing import override
 
 import torch
 import torch.nn as nn
@@ -25,6 +26,7 @@ class LanguageModelingTask(TrainingTask):
     A task for causal language modeling.
     """
 
+    @override
     def build_model(self) -> nn.Module:
         model = ModelFactory.from_config(self.config.model)
         t_cfg = self.config.training
@@ -128,6 +130,7 @@ class LanguageModelingTask(TrainingTask):
             )
         return model
 
+    @override
     def build_callbacks(self) -> list:
         """Register the AdaLoRA pruning callback when ``use_adalora=True``
         and the PEFT adapter-checkpoint callback when ``peft_method``
@@ -194,6 +197,7 @@ class LanguageModelingTask(TrainingTask):
 
         return callbacks
 
+    @override
     def build_optimizer(self, model: nn.Module) -> optim.Optimizer:
         # Filter parameters that require gradients
         param_groups = [
@@ -211,6 +215,7 @@ class LanguageModelingTask(TrainingTask):
             fused=torch.cuda.is_available(),
         )
 
+    @override
     def build_scheduler(self, optimizer: optim.Optimizer) -> LRScheduler | None:
         scheduler_type = self.config.training.scheduler_type
 
@@ -255,6 +260,7 @@ class LanguageModelingTask(TrainingTask):
 
         return main_scheduler
 
+    @override
     def supports_pipeline_parallel(self) -> bool:
         # ``train_step`` is exactly the pipeline's contract:
         # ``model(input_ids)`` + LM shift + CE (no attention mask threaded
@@ -262,6 +268,7 @@ class LanguageModelingTask(TrainingTask):
         # .
         return True
 
+    @override
     def build_criterion(self) -> nn.Module:
         # Cross Entropy Loss for next token prediction. ignore_index=-100 is
         # the standard LM convention: datasets mask padding positions with
@@ -311,6 +318,7 @@ class LanguageModelingTask(TrainingTask):
             return sum_log_probs / (divisor + 1e-8)
         return sum_log_probs
 
+    @override
     def train_step(self, batch, model: nn.Module, criterion: nn.Module) -> tuple[torch.Tensor, dict]:
         # Batch is expected to be (input_ids, labels) or dict
         if isinstance(batch, dict):
@@ -363,6 +371,7 @@ class LanguageModelingTask(TrainingTask):
 
         return loss, metrics
 
+    @override
     def validation_step(self, batch, model: nn.Module, criterion: nn.Module) -> tuple[torch.Tensor, dict]:
         if isinstance(batch, dict):
             input_ids = batch["input_ids"]
