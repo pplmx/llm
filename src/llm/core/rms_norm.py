@@ -6,46 +6,46 @@ from llm.utils.common import make_factory_kwargs
 
 
 class RMSNorm(nn.Module):
-    """
-    Root Mean Square Normalization (RMSNorm) 实现.
+    """Root Mean Square Normalization (RMSNorm).
 
-    RMSNorm 是 LayerNorm 的一种简化形式. 它仅使用激活值的均方根统计量进行归一化,
-    而不进行中心化 (减去均值). 通常只包含一个可学习的缩放参数 (gamma/weight),
-    不包含可学习的偏置参数 (beta).
+    A simplified LayerNorm: it normalises by the root mean square of the
+    activations without centring them (no mean subtraction), so it needs only
+    a learnable scale (gamma) and no learnable bias (beta).
 
-    参考文献: Zhang, Biao, and Rico Sennrich. "Root mean square layer normalization." Advances in Neural Information Processing Systems 32 (2019).
-    论文链接: https://arxiv.org/abs/1910.07467
+    Reference: Zhang & Sennrich, "Root mean square layer normalization",
+    NeurIPS 32 (2019). https://arxiv.org/abs/1910.07467
 
-    数学公式 (对于特征向量 x):
-        RMS(x) = sqrt( (1/H) * Σ(x_i²) + ε )  (H = 归一化维度的大小)
+    For a feature vector x over the normalised dimensions H:
+
+        RMS(x) = sqrt((1/H) * sum(x_i^2) + eps)
         x_normalized = x / RMS(x)
         output = gamma * x_normalized
 
-    参数:
-        normalized_shape (int 或 list/tuple of ints):
-            需要进行归一化的输入张量的结尾维度形状.
-            与 LayerNorm 中的定义相同.
-        eps (float):
-            加在均方根计算中的小常数, 防止除零错误并提高数值稳定性.
-            默认为 1e-6 (常见于 RMSNorm 实现).
-        elementwise_affine (bool):
-            如果为 True, 则此模块包含可学习的缩放参数 gamma (gamma/weight),
-            形状与 `normalized_shape` 相同. gamma 初始化为 1.
-            注意: RMSNorm 通常不使用偏置项 (beta).
-            默认为 True.
+    Args:
+        normalized_shape: Trailing-dimension shape over which to normalise,
+            interpreted exactly as in :class:`LayerNorm`.
+        eps: Small constant inside the square root, so a zero activation
+            vector does not divide by zero. Defaults to 1e-6, the value the
+            RMSNorm literature uses.
+        elementwise_affine: When True, register learnable ``gamma`` (weight,
+            initialised to 1) shaped like ``normalized_shape``. RMSNorm has no
+            bias term. Defaults to True.
+        device: Device for the scale parameter; ``None`` / ``"auto"`` resolves
+            through :func:`llm.utils.common.resolve_device`.
+        dtype: Dtype for the scale parameter.
     """
 
     def __init__(
         self,
         normalized_shape: int | list[int] | tuple[int, ...],
-        eps: float = 1e-6,  # 注意: RMSNorm 文献中 eps 常为 1e-6
+        eps: float = 1e-6,  # the RMSNorm literature's usual eps
         elementwise_affine: bool = True,
         device: torch.device | str | None = None,
         dtype: torch.dtype | None = None,
     ):
         super().__init__()
 
-        # 存储配置
+        # Normalise every accepted spelling to a tuple.
         if isinstance(normalized_shape, int):
             self.normalized_shape: tuple[int, ...] = (normalized_shape,)
         else:
@@ -56,89 +56,86 @@ class RMSNorm(nn.Module):
 
         factory_kwargs = make_factory_kwargs(device, dtype)
         if self.elementwise_affine:
-            # 初始化可学习的缩放参数 gamma
             self.weight = nn.Parameter(torch.ones(self.normalized_shape, **factory_kwargs))  # gamma
         else:
-            # 如果无仿射变换, 将 weight 注册为 None
+            # No affine transform: register the scale as None, the standard spelling.
             self.register_parameter("weight", None)
 
-        # RMSNorm 通常没有偏置项 (beta)
-        # self.register_parameter("bias", None) # 显式表明无偏置
+        # RMSNorm has no bias (beta), by construction.
 
     def _compute_rms(self, hidden_states: torch.Tensor) -> torch.Tensor:
-        """计算 RMS 的辅助函数"""
-        # 确定需要归一化的维度
+        """Root mean square over the normalised dimensions, in fp32."""
+        # The normalised dimensions are the last len(normalized_shape) of them.
         num_normalized_dims = len(self.normalized_shape)
         dims_to_normalize = tuple(range(hidden_states.ndim - num_normalized_dims, hidden_states.ndim))
 
-        # 计算均方值 (不减去均值的方差)
-        # mean(x^2)
-        # ``x.pow(2)`` in host dtype overflows past |x| > ~256 for
-        # fp16 (max 65504) and ~3.4e38/bf16 is even lower in practice, turning
-        # the mean-square inf and collapsing the layer to all-zeros. Accumulate
-        # in fp32 (standard RMSNorm practice) and keep the RMS in fp32: the
-        # subsequent ``hidden_states / rms`` division upcasts the numerator,
-        # so fp32 RMS is both correct and free.
+        # mean(x^2), i.e. the variance without the centring step.
+        #
+        # ``x.pow(2)`` in the host dtype overflows past |x| > ~256 for fp16
+        # (max 65504), and the effective bf16 range is lower still — the
+        # mean-square then goes inf and the layer collapses to all-zeros.
+        # Accumulate in fp32 (standard RMSNorm practice) and keep the RMS in
+        # fp32: the subsequent ``hidden_states / rms`` division upcasts the
+        # numerator anyway, so fp32 RMS is both correct and free.
         mean_square = torch.mean(hidden_states.float().pow(2), dim=dims_to_normalize, keepdim=True)
 
-        # 计算 RMS: sqrt(mean(x^2) + eps)
+        # RMS: sqrt(mean(x^2) + eps)
         rms = torch.sqrt(mean_square + self.eps)
         return rms
 
     def forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
-        """
-        前向传播函数
+        """Normalise ``hidden_states`` and apply the learned scale.
 
-        参数:
-            hidden_states: 输入张量, 其尾部维度应与 `normalized_shape` 匹配.
-               形状例如: [batch_size, ..., *normalized_shape]
+        Args:
+            hidden_states: Input whose trailing dimensions match
+                ``normalized_shape``, e.g. ``[batch_size, ..., *normalized_shape]``.
 
-        返回:
-            归一化后的张量, 形状与输入 hidden_states 相同.
+        Returns:
+            The normalised tensor, shaped like the input.
         """
-        # 1. 计算 RMS
+        # 1. Root mean square.
         rms = self._compute_rms(hidden_states)
 
-        # 2. 归一化: x / RMS(x)
+        # 2. Normalise: x / RMS(x)
         x_normalized = hidden_states / rms
 
-        # 3. 应用缩放因子 (gamma/weight) (如果启用)
+        # 3. Apply the scale (gamma) when the module has one.
         if self.elementwise_affine:
             return self.weight * x_normalized
         else:
             return x_normalized
 
     def extra_repr(self) -> str:
-        # 自定义打印模块信息时的显示内容
+        # Keeps repr(module) close to the built-in nn.LayerNorm's.
         return f"{self.normalized_shape}, eps={self.eps}, elementwise_affine={self.elementwise_affine}"
 
 
-# NumPy 实现的 RMSNorm (简化版, 用于理解)
+# NumPy reference implementation, for reading the maths without a tensor graph.
+# Simplified: it always normalises over the last axis (axis=-1) and has no bias.
 def rms_norm_numpy(x: np.ndarray, gamma: np.ndarray | None = None, eps: float = 1e-6) -> np.ndarray:
+    """RMS-normalise ``x`` over its last axis, in NumPy.
+
+    Deliberately minimal — it exists to show the core computation steps, so it
+    fixes the normalised axis at ``-1`` instead of taking a shape. No bias term.
+
+    Args:
+        x: Input array, e.g. shaped ``[batch_size, ..., feature_dim]``.
+        gamma: Optional scale, shaped ``[feature_dim]``.
+        eps: Constant added inside the square root to avoid dividing by zero.
+
+    Returns:
+        The normalised array, shaped like ``x``.
     """
-    RMS Normalization 的 NumPy 实现 (简化版)
-
-    注意: 此版本为了简洁, *固定*在最后一个轴 (axis=-1) 上进行归一化.
-    主要用于帮助理解 RMSNorm 的核心计算步骤. 不包含偏置项.
-
-    参数:
-        x: 输入 NumPy 数组, 形状例如 [batch_size, ..., feature_dim]
-        gamma: 缩放参数 (如果提供), 形状应为 [feature_dim]
-        eps: 防止除零错误的小常数
-
-    返回:
-        归一化后的 NumPy 数组, 形状与输入 x 相同.
-    """
-    # 1. 沿最后一个轴计算均方值
+    # 1. Mean square over the last axis.
     mean_square = np.mean(np.square(x), axis=-1, keepdims=True)
 
-    # 2. 计算 RMS
+    # 2. Root mean square.
     rms = np.sqrt(mean_square + eps)
 
-    # 3. 归一化
+    # 3. Normalise.
     x_normalized = x / rms
 
-    # 4. 应用缩放因子 gamma
+    # 4. Apply the scale.
     if gamma is not None:
         return gamma * x_normalized
     else:

@@ -62,17 +62,16 @@ def make_factory_kwargs(
 
 
 def get_activation_layer(activation_name: str) -> Callable:
-    """
-    根据名称获取激活函数层.
+    """Look up an activation layer class by name (case-insensitive).
 
     Args:
-        activation_name: 激活函数名称.
+        activation_name: Name of the activation function.
 
     Returns:
-        对应的激活函数类.
+        The corresponding activation module class.
 
     Raises:
-        ValueError: 当提供的激活函数名称不支持时.
+        ValueError: When the requested activation name is not supported.
     """
     match activation_name.lower():
         case "gelu":
