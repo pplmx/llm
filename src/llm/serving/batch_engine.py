@@ -56,7 +56,7 @@ class StepStats:
     total_active_slots: int
 
 
-@dataclass
+@dataclass(slots=True)
 class _StepInputs:
     """Inputs handed from the pre-compute (lock-protected) to the forward.
 
@@ -77,7 +77,7 @@ class _StepInputs:
     batch_size: int
 
 
-@dataclass
+@dataclass(slots=True)
 class _StepResult:
     """Outputs handed from the forward (lock-free) to the post-compute.
 

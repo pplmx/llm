@@ -10,7 +10,7 @@ from itertools import batched
 import torch
 
 
-@dataclass
+@dataclass(slots=True)
 class RolloutSample:
     """Single sample from a rollout."""
 
@@ -34,7 +34,7 @@ class RolloutSample:
     returns: torch.Tensor | None = None  # [response_len] raw returns (advantage + value)
 
 
-@dataclass
+@dataclass(slots=True)
 class RolloutBatch:
     """Batch of rollout samples for PPO training."""
 
