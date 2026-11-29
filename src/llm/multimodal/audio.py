@@ -21,6 +21,8 @@ training runs on CPU (the same raw-sample path the ``"vit"`` encoder uses).
 # equivalent (conv stem left as a documented variant).
 from __future__ import annotations
 
+from typing import override
+
 import torch
 import torch.nn as nn
 
@@ -101,6 +103,7 @@ class AudioSpectrogramEncoder(ModalityEncoder, nn.Module):
         """Sequence length this encoder emits per spectrogram (N or N+1 CLS)."""
         return self.num_patches + (1 if self.cls_token is not None else 0)
 
+    @override
     def encode(self, sample: torch.Tensor) -> torch.Tensor:
         """``[B, 1, T, F]`` -> ``[B, num_tokens, embed_dim]`` audio-token embeddings."""
         tokens = self.patch_embed(sample)  # [B, N, D]

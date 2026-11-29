@@ -26,6 +26,8 @@ practice of keeping the vision tower fixed while downstream heads train.
 
 from __future__ import annotations
 
+from typing import override
+
 import torch
 import torch.nn as nn
 import torch.nn.functional as functional
@@ -168,6 +170,7 @@ class VisionTransformerEncoder(ModalityEncoder, nn.Module):
         """Sequence length this encoder emits per image (N, or N+1 with ``[CLS]``)."""
         return self.num_patches + (1 if self.cls_token is not None else 0)
 
+    @override
     def encode(self, sample: torch.Tensor) -> torch.Tensor:
         """``[B, C, H, W]`` -> ``[B, num_tokens, embed_dim]`` image-token embeddings."""
         tokens = self.patch_embed(sample)  # [B, N, D]

@@ -10,6 +10,7 @@ consumes encoder outputs via its own new structure in a later slice.
 from __future__ import annotations
 
 import abc
+from typing import override
 
 import torch
 import torch.nn as nn
@@ -62,5 +63,6 @@ class LinearModalityEncoder(ModalityEncoder):
         self.proj: nn.Linear
         self.proj = nn.Linear(self.input_dim, self.embed_dim)
 
+    @override
     def encode(self, sample: torch.Tensor) -> torch.Tensor:
         return self.proj(sample)

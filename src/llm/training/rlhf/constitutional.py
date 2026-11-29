@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import abc
 from collections.abc import Sequence
+from typing import override
 
 import torch
 
@@ -50,6 +51,7 @@ class ForbiddenToken(Principle):
             raise ValueError("ForbiddenToken requires a non-empty forbidden set")
         self.name = name or f"forbid-tokens-{sorted(self.forbidden)}"
 
+    @override
     def is_satisfied(self, ids: Sequence[int]) -> bool:
         return not (self.forbidden & set(ids))
 
@@ -61,6 +63,7 @@ class EndsWithToken(Principle):
         self.target = int(target)
         self.name = name or f"end-with-token-{self.target}"
 
+    @override
     def is_satisfied(self, ids: Sequence[int]) -> bool:
         return len(ids) > 0 and ids[-1] == self.target
 

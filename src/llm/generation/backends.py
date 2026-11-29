@@ -5,7 +5,7 @@ from __future__ import annotations
 import abc
 from collections.abc import Generator
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, cast, override
 
 from llm.models.decoder import DecoderModel
 
@@ -82,6 +82,7 @@ class GenerationBackend(abc.ABC):
 class EagerGenerationBackend(GenerationBackend):
     """Default in-process generation using the library stream_generate path."""
 
+    @override
     def stream(
         self,
         model: DecoderModel,
@@ -110,6 +111,7 @@ class EagerGenerationBackend(GenerationBackend):
             logits_processor=config.logits_processor,
         )
 
+    @override
     def batch_generate(
         self,
         model: DecoderModel,
@@ -142,6 +144,7 @@ class BatchedGenerationBackend(GenerationBackend):
     def __init__(self, engine: ContinuousBatchingEngine):
         self.engine = engine
 
+    @override
     def stream(
         self,
         model: DecoderModel,
@@ -168,6 +171,7 @@ class BatchedGenerationBackend(GenerationBackend):
         )
         yield from self.engine.stream_request(request)
 
+    @override
     def batch_generate(
         self,
         model: DecoderModel,
@@ -233,6 +237,7 @@ class SpeculativeDecodingBackend(GenerationBackend):
         self.draft_model = draft_model
         self.gamma = gamma
 
+    @override
     def stream(
         self,
         model: DecoderModel,
@@ -261,6 +266,7 @@ class SpeculativeDecodingBackend(GenerationBackend):
             stop=config.stop,
         )
 
+    @override
     def batch_generate(
         self,
         model: DecoderModel,

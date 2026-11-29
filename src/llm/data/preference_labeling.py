@@ -9,6 +9,7 @@ rule/scalar (`TargetTokenJudge`) — a stand-in for a real judge model.
 from __future__ import annotations
 
 import abc
+from typing import override
 
 import torch
 
@@ -31,6 +32,7 @@ class TargetTokenJudge(PreferenceJudge):
     def __init__(self, target_token: int = 0) -> None:
         self.target_token = int(target_token)
 
+    @override
     def score_batch(self, responses: torch.Tensor) -> torch.Tensor:
         if responses.ndim != 2:
             raise ValueError(f"TargetTokenJudge expects [B, L] responses, got shape {tuple(responses.shape)}")
