@@ -78,7 +78,7 @@ class DistributedManager:
             os.environ.setdefault("MASTER_ADDR", self.config.master_addr)
             os.environ.setdefault("MASTER_PORT", self.config.master_port)
             # Ensure backend is NCCL if GPUs are used for DDP
-            backend = self.config.backend if self.config.backend else "nccl"
+            backend = self.config.backend or "nccl"
             if backend != "nccl" and torch.cuda.is_available() and backend != "gloo":
                 # In a typical DDP setup with GPUs, nccl is preferred.
                 # If another backend is specified, respect it but log a warning if it's not 'gloo' for CPU.

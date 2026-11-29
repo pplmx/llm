@@ -628,7 +628,7 @@ def build_logit_mask(
 
     if grammar.accept() and eos_id is not None:
         legal.add(eos_id)
-    return legal if legal else None
+    return legal or None
 
 
 # --- the constrained-decoding processor ------------------------------------

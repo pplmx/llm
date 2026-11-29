@@ -80,7 +80,7 @@ def _normalize_stop(stop: str | list[str] | None) -> list[str] | None:
     if isinstance(stop, str):
         return [stop] if stop else None
     filtered = [s for s in stop if s]
-    return filtered if filtered else None
+    return filtered or None
 
 
 @torch.no_grad()

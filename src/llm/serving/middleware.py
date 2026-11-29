@@ -177,7 +177,7 @@ class RequestIDMiddleware(BaseHTTPMiddleware):
 
     async def dispatch(self, request: Request, call_next) -> Response:
         inbound = request.headers.get(REQUEST_ID_HEADER)
-        request_id = inbound if inbound else new_request_id()
+        request_id = inbound or new_request_id()
         request.state.request_id = request_id
 
         start = time.perf_counter()
