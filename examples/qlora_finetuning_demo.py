@@ -7,17 +7,10 @@ fine-tuning of language models.
 """
 
 import torch
-import torch.nn as nn
 
 from llm.core.qlora import apply_qlora, get_qlora_parameters
 from llm.models.decoder import DecoderModel
-
-
-def count_parameters(model: nn.Module) -> tuple[int, int]:
-    """Count total and trainable parameters."""
-    total = sum(p.numel() for p in model.parameters())
-    trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
-    return total, trainable
+from llm.utils.common import count_parameters
 
 
 def main():
