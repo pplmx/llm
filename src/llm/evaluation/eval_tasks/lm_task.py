@@ -1,3 +1,4 @@
+from itertools import batched
 from typing import cast
 
 import torch
@@ -38,9 +39,9 @@ class LMTask(BaseTask):
                 corpus-derived simple tokenizer for backward compatibility.
         """
         if batch_size < 1:
-            # ``range(0, len(x), 0)`` raises a cryptic "range() arg 3 must
-            # not be zero" and a negative batch silently behaves like 1 —
-            # neither is a usable config. Fail fast at construction.
+            # ``batched(x, 0)`` raises a bare "n must be at least one" that
+            # names neither the caller's config nor the offending value —
+            # not a usable config error. Fail fast at construction.
             raise ValueError(f"batch_size must be >= 1, got {batch_size!r}")
         if max_seq_len is not None and max_seq_len < 1:
             # ``max_seq_len or 128`` used to swallow 0 and hand back 128, so a
@@ -115,8 +116,7 @@ class LMTask(BaseTask):
         else:
             device = getattr(model, "device", torch.device("cpu"))
 
-        for i in range(0, len(inputs), self.batch_size):
-            batch = inputs[i : i + self.batch_size]
+        for batch in batched(inputs, self.batch_size, strict=False):
             lengths = [len(x) for x in batch]
             max_len = global_max_len
             padded = torch.stack(

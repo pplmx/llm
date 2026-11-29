@@ -1500,12 +1500,10 @@ class TestPPOBatchingKnobs:
     The two fields drive different failure modes, so they get different
     treatment:
 
-    * ``mini_batch_size`` feeds ``range(0, n, mini_batch_size)`` in
-      ``RolloutBuffer.get_batches``. Zero raises a bare
-      ``ValueError: range() arg 3 must not be zero`` from inside the buffer —
-      a message naming neither the field nor the config — and a negative value
-      silently yields no batch, which reads as "PPO ran and did not improve".
-      The config rejects both.
+    * ``mini_batch_size`` feeds ``itertools.batched(indices, mini_batch_size)`` in
+      ``RolloutBuffer.get_batches``. A non-positive value raises a bare
+      ``ValueError: n must be at least one`` from inside the buffer — a message
+      naming neither the field nor the config. The config rejects both.
     * ``ppo_epochs=0`` is deliberately supported: the update loop body never
       runs, and ``update`` returns zeroed metrics rather than dividing by an
       empty ``all_metrics``. That promise lived only in a code comment, so it is
@@ -1537,14 +1535,14 @@ class TestPPOBatchingKnobs:
 
         buf = RolloutBuffer()
         # An empty buffer returns early, so a sample is required to reach the
-        # slicing loop at all.
+        # chunking loop at all.
         buf.add(
             prompt_ids=torch.tensor([1, 2]),
             response_ids=torch.tensor([3]),
             rewards=torch.tensor(1.0),
             old_log_probs=torch.tensor([[0.0]]),
         )
-        with pytest.raises(ValueError, match="range\\(\\) arg 3 must not be zero"):
+        with pytest.raises(ValueError, match="n must be at least one"):
             list(buf.get_batches(mini_batch_size=0))
 
 

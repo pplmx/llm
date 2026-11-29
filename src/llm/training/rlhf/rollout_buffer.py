@@ -5,6 +5,7 @@ Stores experiences from policy rollouts for PPO updates.
 """
 
 from dataclasses import dataclass
+from itertools import batched
 
 import torch
 
@@ -274,8 +275,7 @@ class RolloutBuffer:
             random.shuffle(indices)
 
         # Generate mini-batches
-        for start_idx in range(0, len(indices), mini_batch_size):
-            batch_indices = indices[start_idx : start_idx + mini_batch_size]
+        for batch_indices in batched(indices, mini_batch_size, strict=False):
             batch_samples = [self.samples[i] for i in batch_indices]
 
             yield self._collate_batch(batch_samples, device)

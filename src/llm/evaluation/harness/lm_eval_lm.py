@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import importlib.util
 from importlib import import_module
+from itertools import batched
 from typing import Any
 
 import torch
@@ -94,10 +95,8 @@ class LlamaLmEvalLM:
         """
         results = []
         with torch.no_grad():
-            for batch_start in range(0, len(requests), self.batch_size):
-                batch = requests[batch_start : batch_start + self.batch_size]
-                batch_results = self._loglikelihood_batch(batch)
-                results.extend(batch_results)
+            for batch in batched(requests, self.batch_size, strict=False):
+                results.extend(self._loglikelihood_batch(batch))
         return results
 
     def loglikelihood_rolling(self, requests):
@@ -108,10 +107,8 @@ class LlamaLmEvalLM:
         """
         results = []
         with torch.no_grad():
-            for batch_start in range(0, len(requests), self.batch_size):
-                batch = requests[batch_start : batch_start + self.batch_size]
-                batch_results = self._loglikelihood_rolling_batch(batch)
-                results.extend(batch_results)
+            for batch in batched(requests, self.batch_size, strict=False):
+                results.extend(self._loglikelihood_rolling_batch(batch))
         return results
 
     def generate_until(self, requests):
@@ -122,10 +119,8 @@ class LlamaLmEvalLM:
         """
         results = []
         with torch.no_grad():
-            for batch_start in range(0, len(requests), self.batch_size):
-                batch = requests[batch_start : batch_start + self.batch_size]
-                batch_results = self._generate_until_batch(batch)
-                results.extend(batch_results)
+            for batch in batched(requests, self.batch_size, strict=False):
+                results.extend(self._generate_until_batch(batch))
         return results
 
     # --- batched implementations -------------------------------------------
