@@ -74,19 +74,30 @@ class RegressionTask(TrainingTask):
 
 ```python
 # in core/callbacks.py
+from typing import override
+
+
 class WelcomeMessage(Callback):
+    @override
     def on_train_start(self, logs: dict[str, Any] | None = None):
         if self.engine.rank == 0:
             self.engine.logger.info("======================================")
             self.engine.logger.info("🎉 Welcome to the training session! 🎉")
             self.engine.logger.info("======================================")
 
+    @override
     def on_train_end(self, logs: dict[str, Any] | None = None):
         if self.engine.rank == 0:
             self.engine.logger.info("======================================")
             self.engine.logger.info("👋 Training finished. Goodbye! 👋")
             self.engine.logger.info("======================================")
 ```
+
+> **约定：每个重写基类钩子的方法都要标 `@override`。**
+> 框架是按方法名把钩子分发给你的子类的，没有别的东西把这个方法绑到基类钩子上。
+> 基类钩子一旦改名，没标 `@override` 的重写就变成死代码——引擎照常跑，只是再也不会调用它，
+> 既没有报错也没有日志。标上之后 `ty` 会在类型检查阶段直接报 `invalid-explicit-override`，
+> 改名当场失败而不是悄悄少跑一个环节。仓库里 80 处重写都标了，新写的插件也请照做。
 
 **第2步: 注册到训练引擎**
 
