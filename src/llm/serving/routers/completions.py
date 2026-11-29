@@ -34,7 +34,6 @@ import asyncio
 import json
 import logging
 import time
-import uuid
 from collections.abc import AsyncGenerator
 from typing import Annotated, Any
 
@@ -46,10 +45,12 @@ from llm.serving.auth import get_api_key
 from llm.serving.batch_engine import NoFreeSlotsError
 from llm.serving.config import ServingConfig
 from llm.serving.errors import DEFAULT_QUEUE_FULL_RETRY_AFTER_SECONDS, APIError, ErrorCode
+from llm.serving.ids import new_prefixed_id
 from llm.serving.metrics import METRICS, ServingMetrics
 from llm.serving.routers.generate import (
     _drive_sync_iterator,
     _null_cm,
+    _strip_prompt_echo,
     _sync_batch_generate,
     _sync_generate,
     _sync_stream_generate,
@@ -98,16 +99,6 @@ def configure(
 def _as_prompts(prompt: str | list[str]) -> list[str]:
     """Normalize the request's ``prompt`` field to a list of prompt strings."""
     return [prompt] if isinstance(prompt, str) else list(prompt)
-
-
-def _strip_prompt_echo(prompt: str, generated_text: str) -> str:
-    """Drop the echoed prompt from a backend's ``generate()`` result.
-
-    The eager backend's ``generate()`` returns ``prompt + completion``. The
-    same ``startswith`` guard the other routes use keeps a model that
-    (legitimately) repeats the prompt from being over-trimmed.
-    """
-    return generated_text[len(prompt) :] if generated_text.startswith(prompt) else generated_text
 
 
 def _generate_all(prompts: list[str], request: CompletionRequest) -> list[str]:
@@ -246,7 +237,7 @@ async def _completion_stream_generator(
     the chat route. An IDLE timeout is applied per chunk so a stalled backend
     cannot hold the inference semaphore slot forever.
     """
-    completion_id = f"cmpl-{uuid.uuid4().hex[:12]}"
+    completion_id = new_prefixed_id("cmpl-")
     created = int(time.time())
 
     timer = metrics.request_timer(endpoint="completions")

@@ -28,7 +28,6 @@ import asyncio
 import contextlib
 import logging
 import time
-import uuid
 from collections.abc import AsyncGenerator
 from typing import Annotated, Any
 
@@ -41,10 +40,12 @@ from llm.serving.batch_engine import NoFreeSlotsError
 from llm.serving.chat_template import messages_to_prompt
 from llm.serving.config import ServingConfig
 from llm.serving.errors import DEFAULT_QUEUE_FULL_RETRY_AFTER_SECONDS, APIError, ErrorCode
+from llm.serving.ids import new_prefixed_id, new_response_id
 from llm.serving.metrics import METRICS, ServingMetrics
 from llm.serving.routers.generate import (
     _drive_sync_iterator,
     _require_generation_service,
+    _strip_prompt_echo,
     _sync_generate,
     _sync_stream_generate,
     _token_count,
@@ -324,7 +325,7 @@ async def create_response(
         else:
             t.set_status(200)
 
-    completion = generated_text[len(prompt) :] if generated_text.startswith(prompt) else generated_text
+    completion = _strip_prompt_echo(prompt, generated_text)
     completion_tokens = _token_count(completion)
     metrics.observe_tokens(endpoint="responses", token_count=completion_tokens)
 
@@ -382,9 +383,9 @@ async def _responses_stream_generator(
         response.output_item.done
         response.completed | response.incomplete
     """
-    response_id = f"resp_{uuid.uuid4().hex[:16]}"
+    response_id = new_response_id()
     created_at = int(time.time())
-    item_id = f"msg_{uuid.uuid4().hex[:12]}"
+    item_id = new_prefixed_id("msg_")
     prompt_tokens = _token_count(prompt)
     sequence = 0
 

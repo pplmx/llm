@@ -845,7 +845,7 @@ def test_speculative_with_identical_draft_accepts_everything():
 
     # ``eager_generate`` returns prompt + continuation; ``speculative_generate``
     # yields only the continuation, so compare on the continuation.
-    expected_continuation = reference[len(prompt) :] if reference.startswith(prompt) else reference
+    expected_continuation = reference.removeprefix(prompt)
     assert speculative == expected_continuation, (
         f"identical draft produced {speculative!r} but target-only sampling produced {expected_continuation!r}"
     )

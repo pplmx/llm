@@ -99,6 +99,24 @@ def _plain_token_count(encoder: Any, text: str) -> int:
     return len(text)
 
 
+def _strip_prompt_echo(prompt: str, generated_text: str) -> str:
+    """Drop a prompt the backend echoed back, leaving the completion only.
+
+    The eager backend's ``generate()`` returns ``prompt + completion`` while
+    its ``stream()`` yields chunks only, so every non-streaming route has to
+    strip the prefix to report a completion. ``str.removeprefix`` is exactly
+    the guard the routes used to spell out by hand (``text[len(prompt):] if
+    text.startswith(prompt) else text``) — it is a no-op when the prefix is
+    absent, so a model that legitimately does not repeat the prompt is
+    returned verbatim instead of being over-trimmed.
+
+    Shared here rather than repeated per route: the five copies had already
+    drifted in their comments and one route (``/v1/batch_generate``) had
+    re-implemented it inside a loop.
+    """
+    return generated_text.removeprefix(prompt)
+
+
 def _token_count(text: str) -> int:
     """The generated token count for ``text`` (non-streaming responses).
 
@@ -507,10 +525,8 @@ async def generate_text(
     # The eager backend's ``generate()`` returns ``prompt + completion`` (its
     # ``stream()`` yields chunks only). Reported as-is, the prompt would be
     # echoed into ``generated_text`` and counted as generated tokens,
-    # diverging from both this route's streaming mode and ``/v1/chat``
-    # (chat.py strips the same prior-echo). Strip the prompt
-    # if the model echoed it back, mirroring chat.py's completion extraction.
-    completion = generated_text[len(request.prompt) :] if generated_text.startswith(request.prompt) else generated_text
+    # diverging from both this route's streaming mode and ``/v1/chat``.
+    completion = _strip_prompt_echo(request.prompt, generated_text)
 
     metrics.observe_tokens(endpoint="generate", token_count=_token_count(completion))
     return GenerationResponse(generated_text=completion, token_count=_token_count(completion))
@@ -690,13 +706,11 @@ async def batch_generate_text(
             t.set_status(200)
     # Backend ``batch_generate`` returns ``prompt + completion`` per row (it
     # delegates to ``generate()``); strip the echoed prompt so the response is
-    # the completion only, consistent with ``/generate`` and streaming
-    # . ``strict=False`` preserves the lenient results-driven
-    # behavior this endpoint always had (production backends return one row
-    # per prompt, so no truncation happens there).
-    stripped: list[str] = []
-    for prompt, text in zip(request.prompts, results, strict=False):
-        stripped.append(text[len(prompt) :] if text.startswith(prompt) else text)
+    # the completion only, consistent with ``/generate`` and streaming.
+    # ``strict=False`` preserves the lenient results-driven behavior this
+    # endpoint always had (production backends return one row per prompt, so
+    # no truncation happens there).
+    stripped = [_strip_prompt_echo(prompt, text) for prompt, text in zip(request.prompts, results, strict=False)]
     # Record per-prompt token count; the counter is cumulative across
     # the whole batch, the histogram is per-prompt.
     for text in stripped:

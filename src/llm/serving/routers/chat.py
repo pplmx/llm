@@ -6,7 +6,6 @@ import asyncio
 import contextlib
 import logging
 import time
-import uuid
 from collections.abc import AsyncGenerator
 from typing import Annotated, Any
 
@@ -19,10 +18,12 @@ from llm.serving.batch_engine import NoFreeSlotsError
 from llm.serving.chat_template import messages_to_prompt
 from llm.serving.config import ServingConfig
 from llm.serving.errors import DEFAULT_QUEUE_FULL_RETRY_AFTER_SECONDS, APIError, ErrorCode
+from llm.serving.ids import new_prefixed_id
 from llm.serving.metrics import METRICS, ServingMetrics
 from llm.serving.routers.generate import (
     _drive_sync_iterator,
     _require_generation_service,
+    _strip_prompt_echo,
     _sync_generate,
     _sync_stream_generate,
     _token_count,
@@ -254,7 +255,7 @@ async def chat_completions(
     # own leading/trailing whitespace (e.g. a leading newline char-tokenizers
     # commonly emit), diverging from the streaming path which emits chunks
     # verbatim.
-    completion = generated_text[len(prompt) :] if generated_text.startswith(prompt) else generated_text
+    completion = _strip_prompt_echo(prompt, generated_text)
 
     # Per the OpenAI spec, a completion truncated by the ``max_tokens`` budget
     # is ``finish_reason="length"``, not ``"stop"``. Token counts come from
@@ -293,7 +294,7 @@ async def _chat_stream_generator(
     logits_processor: Any = None,
 ) -> AsyncGenerator[str]:
     """Generate SSE stream for chat completions."""
-    completion_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
+    completion_id = new_prefixed_id("chatcmpl-")
     created = int(time.time())
 
     timer = metrics.request_timer(endpoint="chat_completions")
