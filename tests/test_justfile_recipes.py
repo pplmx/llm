@@ -158,3 +158,60 @@ def test_the_perf_extra_comes_from_the_astral_gpu_index():
     assert "sync-perf" in listed, (
         "no `sync-perf` recipe, so there is no documented way to install flash-attn without `--all-extras`"
     )
+
+
+# --- `uv sync` must never rewrite uv.lock ---------------------------------
+#
+# `uv sync` resolves first and rewrites uv.lock, and it honours a user-level
+# uv.toml. On a machine whose uv.toml sets a regional mirror as the default
+# index, that rewrites every `registry` URL in the lock from pypi.org to the
+# mirror — measured on this repo, 2916 URLs — undoing the state CI resolves
+# against. `--frozen` installs exactly what the lock says and leaves the file
+# byte-identical, while still reading the user config.
+#
+# This is easy to lose: `just sync` is the obvious way to set up an environment,
+# so a missing flag is silent and shows up later as an enormous unrelated diff.
+
+
+def _recipe_bodies() -> dict[str, list[str]]:
+    """Map recipe name -> the command lines of its body."""
+    bodies: dict[str, list[str]] = {}
+    current: str | None = None
+    for raw in JUSTFILE.read_text(encoding="utf-8").split("\n"):
+        line = raw.rstrip()
+        if line.startswith("#") or not line.strip():
+            continue
+        if not line[0].isspace():
+            head = line.split(":")[0].strip()
+            # `name arg="x"` and `name:` both count as recipes.
+            current = head.split()[0] if head else None
+            if current:
+                bodies[current] = []
+            continue
+        if current is not None:
+            bodies[current].append(line.strip())
+    return bodies
+
+
+def test_every_uv_sync_recipe_passes_frozen():
+    """No recipe may run a bare `uv sync`: it re-locks against the user's index."""
+    offenders: list[str] = []
+    for name, body in _recipe_bodies().items():
+        for command in body:
+            if "uv sync" not in command:
+                continue
+            if "--frozen" not in command:
+                offenders.append(f"{name}: {command}")
+    assert not offenders, (
+        "these recipes run `uv sync` without --frozen, which re-locks uv.lock "
+        f"against the user's configured index: {offenders}"
+    )
+
+
+def test_the_frozen_flag_actually_reaches_a_uv_sync_recipe():
+    """Anti-vacuity: the scan above must see the sync recipes it is guarding."""
+    bodies = _recipe_bodies()
+    syncing = [name for name, body in bodies.items() if any("uv sync" in c for c in body)]
+    assert {"sync", "dev", "sync-perf", "sync-full"} <= set(syncing), (
+        f"the recipe scan found no `uv sync` in the expected recipes (found {syncing})"
+    )

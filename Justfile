@@ -2,6 +2,19 @@
 # Mirror of the historical Makefile targets; all test recipes run `uv run --frozen`
 # so a test run never silently rewrites uv.lock (e.g. a stray re-lock bumping
 # torch mid-run) — run `uv lock` explicitly to change dependencies.
+#
+# The `sync` family passes `--frozen` for the same reason, and it is not
+# cosmetic. `uv sync` resolves and REWRITES uv.lock, and it honours a user-level
+# uv.toml; on a machine whose uv.toml sets a regional mirror as the default
+# index that rewrites every `registry` URL in the lock from pypi.org to that
+# mirror (measured here: 2916 URLs), undoing the state CI resolves against. With
+# `--frozen` the sync installs exactly what the lock says and leaves the file
+# byte-identical, while still reading the user config for download speed.
+#
+# `--locked` is not usable here: it additionally requires the lock's indexes to
+# match the configured ones, so it refuses to run on any machine whose uv.toml
+# points somewhere other than pypi.org. Staleness is caught by
+# `uv lock --check --no-config` in the `check` recipe instead.
 
 set shell := ["bash", "-c"]
 
@@ -13,7 +26,7 @@ init: sync
 
 # Sync the project with the venv (includes default test group)
 sync:
-    uv sync
+    uv sync --frozen
 
 # Sync every dependency group + all extras.
 #
@@ -25,18 +38,18 @@ sync:
 # `just sync`, or add just the extras you need:
 # `uv sync --extra eval --extra logging --extra dvc` (what CI installs).
 dev:
-    uv sync --all-groups --all-extras
+    uv sync --frozen --all-groups --all-extras
 
 # NOTE `uv sync` is exclusive: this prunes every extra it does not name, so running
 # it alone drops `eval` (and `lm_eval`), failing six evaluation tests.
 # Sync only the optional `perf` extra (flash-attn) from the Astral wheels.
 sync-perf:
-    uv sync --extra perf
+    uv sync --frozen --extra perf
 
 # NOTE use this rather than `sync-perf` before the test gates -- sync is exclusive.
 # Sync the dev group and every runtime extra the suite needs, flash-attn included.
 sync-full:
-    uv sync --group dev --extra perf --extra eval --extra logging --extra dvc --extra compat --extra streaming
+    uv sync --frozen --group dev --extra perf --extra eval --extra logging --extra dvc --extra compat --extra streaming
 
 # Build wheel
 build:
