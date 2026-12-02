@@ -70,7 +70,7 @@ repos:
     #   --no-config  judge the lockfile against pypi.org, the same view CI has,
     #                rather than against whatever index the developer configured.
     - repo: https://github.com/astral-sh/ty-pre-commit
-      rev: v0.0.107
+      rev: v1.0.0
       hooks:
           - id: ty
             args: [--frozen, --no-config]

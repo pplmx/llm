@@ -234,12 +234,11 @@ def test_the_write_scopes_granted_are_the_expected_minimum_set():
 
 # --- pre-commit hook versions must match the locked tool versions ---------
 #
-# ``.pre-commit-config.yaml`` pins each tool to a specific release (ruff v0.17.0,
-# ty v0.0.87) because pre-commit cannot use the project's environment. But
-# ``pyproject.toml`` only states a FLOOR ("ruff>=0.16.1"), so `uv lock` may resolve a
-# newer release while the hook stays behind — and then a commit passes the hook but
-# fails `just check`, or vice versa, with the diff coming from the tool version
-# rather than the change. Nothing detected that drift.
+# ``.pre-commit-config.yaml`` pins each tool to a specific release because pre-commit
+# cannot use the project's environment. But ``pyproject.toml`` only states a FLOOR
+# ("ruff>=0.16.1", "ty>=1.0"), so `uv lock` may resolve a newer release while the hook
+# stays behind — and then a commit passes the hook but fails `just check`, or vice
+# versa, with the diff coming from the tool version rather than the change.
 
 
 def test_pre_commit_tool_revisions_match_the_locked_versions():
@@ -253,11 +252,16 @@ def test_pre_commit_tool_revisions_match_the_locked_versions():
         (Path(__file__).resolve().parents[1] / ".pre-commit-config.yaml").read_text(encoding="utf-8")
     )
 
-    # hook repo -> installed distribution name. ty is deliberately absent: it runs
-    # as a LOCAL hook against the project environment (see the config's comment), so
-    # it carries no rev to drift.
+    # hook repo -> installed distribution name.
+    #
+    # Every entry must name a repo that is actually present in the config: a stale
+    # entry for a retired hook silently disables the check for that tool. ty once
+    # dropped out of this map while the config had already moved back to upstream's
+    # `astral-sh/ty-pre-commit`, so a lock bump to a new ty without the matching
+    # hook rev went unnoticed. Keep the map in step with the config.
     expected = {
         "https://github.com/astral-sh/ruff-pre-commit": "ruff",
+        "https://github.com/astral-sh/ty-pre-commit": "ty",
     }
 
     mismatches: list[str] = []
@@ -286,9 +290,9 @@ def test_pre_commit_tool_revisions_match_the_locked_versions():
     if not checked:
         # The dev group is not part of every environment that runs the suite: CI's
         # `test-cov-fast` installs torch + the eval/logging extras and no dev tools,
-        # so ruff is genuinely absent there. There is nothing to compare, and
+        # so ruff and ty are genuinely absent there. There is nothing to compare, and
         # failing would punish a correct environment for a tool it never installs.
-        pytest.skip("ruff is not installed; nothing to compare against")
+        pytest.skip("neither ruff nor ty is installed; nothing to compare against")
     assert not mismatches, "\n  ".join(["hook/lock version drift:", *mismatches])
 
 

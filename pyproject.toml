@@ -61,7 +61,7 @@ dev = [
   "hypothesis>=6.169.1",
   "setuptools>=84.2.1",  # floor is the version that clears PYSEC-2026-3447 and the 2026-11 audit findings
   "ruff>=0.16.1",
-  "ty>=0.0.87",
+  "ty>=1.0",
 ]
 test = [
     "allure-pytest>=2.16.2",
