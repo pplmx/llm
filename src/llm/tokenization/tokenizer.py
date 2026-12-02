@@ -11,10 +11,21 @@ class BaseTokenizer(Protocol):
     Abstract base class for all tokenizers.
     """
 
-    vocab_size: int
-    pad_token_id: int | None
-    bos_token_id: int | None
-    eos_token_id: int | None
+    # Read-only by design: a tokenizer's id space is derived from its
+    # vocabulary, so these are exposed as properties rather than writable
+    # attributes. Declaring them as plain attributes here made the protocol
+    # unsatisfiable for every implementation in this package (they all use
+    # @property), which surfaced as `invalid-argument-type` wherever a concrete
+    # tokenizer was passed to `tokenizer: BaseTokenizer`. Nothing in the repo
+    # assigns to these, so the writable form was never needed.
+    @property
+    def vocab_size(self) -> int: ...
+    @property
+    def pad_token_id(self) -> int | None: ...
+    @property
+    def bos_token_id(self) -> int | None: ...
+    @property
+    def eos_token_id(self) -> int | None: ...
 
     def encode(self, text: str) -> list[int]:
         """Encodes a string into a list of token IDs."""

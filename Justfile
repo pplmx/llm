@@ -117,8 +117,15 @@ fmt:
     uv run --frozen --group dev ruff format .
 
 # ty type check
+#
+# `src/llm/` and `scripts/` are both explicit paths because `ty check <path>`
+# ignores ty.toml's excludes only in the sense that a path outside the given
+# argument is never visited: naming only `src/llm/` left scripts/ unchecked even
+# after it was removed from the exclude list. scripts/ is repo tooling that runs
+# against the public API (the inference benchmark imports llm.serving), so it is
+# worth gating.
 ty:
-    uv run --frozen --group dev ty check src/llm/
+    uv run --frozen --group dev ty check src/llm/ scripts/
 
 # Full static lint gate (mirrors the CI lint job: lock freshness, ruff, ty, examples)
 check:
@@ -128,7 +135,7 @@ check:
     uv lock --check --no-config
     uv run --frozen --group dev ruff format --check .
     uv run --frozen --group dev ruff check .
-    uv run --frozen --group dev ty check src/llm/
+    uv run --frozen --group dev ty check src/llm/ scripts/
     # examples must compile (mirrors the CI lint job)
     for f in examples/*.py; do uv run --frozen python -m py_compile "$f" || exit 1; done
 

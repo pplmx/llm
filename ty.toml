@@ -1,24 +1,28 @@
 [src]
-# The repo's type-check gate is `ty check src/llm/` (CI + just ty); tests/,
-# scripts/, notebooks/, examples/ etc. are intentionally NOT type-clean. Keep
-# `uv check` (used by the astral ty-pre-commit hook) scoped to the same surface
-# by excluding every non-src top-level directory.
+# The repo's type-check gate is `ty check src/llm/` (CI + `just ty` + `just check`).
+# `ty.toml` exists only to keep the astral ty-pre-commit hook honest: its entry is
+# `uv check`, which does not take a path argument, so a bare run would check the
+# whole project and fail on directories that are intentionally not type-clean.
+# Excluding them here makes the hook cover the same surface as CI.
+#
+# Keep this list minimal and justified. An excluded directory that holds no
+# checkable Python is dead weight, and a directory excluded for convenience is
+# type-checking nobody will ever get back — `scripts/` sat in the old 15-entry list
+# while containing four real defects (a tokenizer passed where the protocol didn't
+# match, an `object`-typed parameter hiding a missing `encode`, and a `global`
+# declaration that bound nothing). Everything below earns its place:
 exclude = [
-    ".agents/**",
-    "__pycache__/**",
+    # 1790 diagnostics, dominated by 1100 `invalid-argument-type` and 369
+    # `missing-union-attribute`: tests build deliberately-partial objects and
+    # fixtures, which is structural noise rather than a finite backlog.
     "tests/**",
-    "scripts/**",
-    "configs/**",
+    # The only findings are `import-not-found` for optional demo dependencies
+    # (langchain_openai, llama_index); they are not dev-group dependencies.
     "examples/**",
     "notebooks/**",
-    "docs/**",
+    # Tutorial/lab code kept for reading, not for shipping. 23 diagnostics across
+    # six experiment files; type-checking it would gate the repo on scratch code.
     "_learning/**",
-    "data/**",
-    "checkpoints/**",
-    "logs/**",
-    "results/**",
-    "overrides/**",
-    "site/**",
 ]
 
 [rules]
@@ -28,6 +32,7 @@ incompatible-mutable-override = "ignore"
 # pattern (45 sites across src/llm). Suppress the rule rather than annotate every
 # forward.
 #
-# Renamed from `invalid-mutable-override` in ty 0.0.88..0.0.107; the old spelling is
-# now a hard error ("Rule has been renamed"), not a silent no-op, so this file has
-# to track ty's renames when the pin moves.
+# Renamed from `invalid-mutable-override` in ty 0.0.100; the old spelling still
+# resolves as a compatibility alias, and the deprecation is surfaced as
+# `renamed-rule` when it is used, so this file has to track ty's renames when the
+# pin moves.

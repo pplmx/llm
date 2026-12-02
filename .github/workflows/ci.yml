@@ -79,7 +79,10 @@ jobs:
             -   name: Type Check (ty)
                 # Finding W in docs/audits/2026-07-12-technical-due-diligence.md:
                 # type-check drift is now a hard CI gate.
-                run: uv run ty check src/llm/
+                # `scripts/` is named explicitly: a path argument makes ty visit
+                # only what it names, so scripts/ stayed unchecked after it was
+                # dropped from ty.toml's exclude list.
+                run: uv run ty check src/llm/ scripts/
 
             -   name: Verify examples compile
                 run: |

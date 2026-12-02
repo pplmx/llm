@@ -8,13 +8,18 @@ from llm.serving.batch_engine import ContinuousBatchingEngine
 from llm.serving.config import ServingConfig
 from llm.serving.loader import load_model_and_tokenizer
 from llm.serving.schemas import GenerationRequest
+from llm.tokenization.tokenizer import BaseTokenizer
 
 app = typer.Typer(pretty_exceptions_show_locals=False)
 
 
 def run_benchmark(
     engine: ContinuousBatchingEngine,
-    tokenizer: object,
+    # `object` here silenced the very check this script exists to get right: the
+    # tokens/s figure is only meaningful when the tokenizer really can encode, and
+    # an `object` annotation hid an `encode` that may not exist. The loader returns
+    # a tokenizer satisfying this protocol in both the dummy and checkpoint paths.
+    tokenizer: BaseTokenizer,
     prompt: str,
     max_new_tokens: int,
     num_runs: int,
@@ -67,8 +72,10 @@ def run_benchmark(
 
         latency = end_time - start_time
         generated = output[len(prompt) :]
+        # `BaseTokenizer.encode` returns `list[int]`; the old
+        # `hasattr(ids, "tolist")` branch existed only because the parameter was
+        # annotated `object`, so the call site could not assume a list.
         ids = tokenizer.encode(generated)
-        ids = ids.tolist() if hasattr(ids, "tolist") else list(ids)
         num_tokens = max(len(ids), 1)
         tps = num_tokens / latency
 

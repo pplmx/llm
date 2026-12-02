@@ -140,14 +140,16 @@ def main(
     device_obj = torch.device(device_str)
     print(f"Using device: {device_obj}")
 
-    # Setup graceful shutdown handler
-
-    _should_save_on_exit = False
-
+    # Interrupt handler. This exits immediately and saves nothing: the previous
+    # version declared `global _should_save_on_exit` around a name that only
+    # existed in this function's scope (so the declaration bound no module-level
+    # variable and the flag it set was never read by anyone), while its message
+    # promised "Saving checkpoint before exit". The per-epoch `checkpoint_mgr`
+    # save in the training loop is what actually persists state, so an interrupt
+    # between epochs loses the current epoch by design. The message says so now
+    # instead of implying a save that never happened.
     def _signal_handler(_signum, _frame):
-        global _should_save_on_exit
-        print("\n\nReceived interrupt signal. Saving checkpoint before exit...")
-        _should_save_on_exit = True
+        print("\n\nReceived interrupt signal. Exiting (the current epoch is not saved)...")
         sys.exit(0)
 
     signal.signal(signal.SIGINT, _signal_handler)
