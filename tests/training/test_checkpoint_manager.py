@@ -729,3 +729,58 @@ def test_resumed_adam_state_continues_the_training_trajectory(tmp_path):
             f"parameter {index} diverged after resume (max |d|={(expected - actual).abs().max():.2e}); "
             "the optimizer did not continue the same trajectory"
         )
+
+
+# --- a sidecar that predates a field must not be read as "no opinion" -------
+#
+# `_model_config_mismatches` skipped any field missing from either side. A
+# checkpoint written before a model-defining flag existed therefore resumed
+# cleanly into a run that had since turned that flag ON, reporting `{}`
+# mismatches while the weights were loaded into a different function: measured,
+# a sidecar predating `use_alibi` resumed into `use_alibi=True` — ALiBi versus
+# no position encoding at all.
+
+
+def test_resume_refuses_an_architecture_flag_absent_from_the_checkpoint():
+    """Absence means "the default at the time", so moving off it is a mismatch."""
+    from llm.checkpoint.format import _model_config_mismatches
+
+    legacy_sidecar = {"vocab_size": 64, "hidden_size": 32, "num_layers": 2, "num_heads": 4, "max_seq_len": 32}
+
+    for field, current_value in (("use_alibi", True), ("scale_embeddings", False), ("use_rope", True)):
+        current = {**legacy_sidecar, field: current_value}
+        mismatches = _model_config_mismatches(current, legacy_sidecar)
+        assert field in mismatches, (
+            f"a checkpoint predating {field} resumed into {field}={current_value} without being refused"
+        )
+
+
+def test_resume_accepts_a_legacy_sidecar_that_stayed_on_the_introduced_defaults():
+    """The guard must not reject every old checkpoint: one that still matches
+    the defaults each field had when it was introduced is compatible."""
+    from llm.checkpoint.format import _model_config_mismatches
+
+    legacy_sidecar = {"vocab_size": 64, "hidden_size": 32, "num_layers": 2, "num_heads": 4, "max_seq_len": 32}
+    current = {"vocab_size": 64, "hidden_size": 32, "num_layers": 2, "num_heads": 4, "max_seq_len": 32}
+
+    assert _model_config_mismatches(current, legacy_sidecar) == {}
+
+
+def test_a_shape_field_absent_from_a_sidecar_is_still_tolerated():
+    """Shape differences are caught loudly by the state-dict load; the sidecar
+    comparison must not double-report them as spurious mismatches."""
+    from llm.checkpoint.format import _model_config_mismatches
+
+    legacy_sidecar = {"vocab_size": 64}
+    current = {"vocab_size": 64, "hidden_size": 32, "num_heads": 4, "num_layers": 2}
+
+    assert _model_config_mismatches(current, legacy_sidecar) == {}
+
+
+def test_every_compat_field_declares_how_absence_is_read():
+    """A new architecture-defining field cannot be added without deciding what
+    a sidecar that predates it means."""
+    from llm.checkpoint.format import _CONFIG_COMPAT_FIELDS, _LEGACY_VALUE_FOR_ABSENT_FIELD
+
+    undeclared = [field for field in _CONFIG_COMPAT_FIELDS if field not in _LEGACY_VALUE_FOR_ABSENT_FIELD]
+    assert not undeclared, f"these architecture-defining fields have no rule for an absent sidecar entry: {undeclared}"

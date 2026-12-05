@@ -144,6 +144,51 @@ _CONFIG_COMPAT_FIELDS: tuple[str, ...] = (
 )
 
 
+#: Sentinel for "this side carries no value, and absence says nothing".
+_MISSING: Any = object()
+
+#: How to read a sidecar that predates a compat field, per field.
+#:
+#: A missing entry is NOT "unknown, so ignore it". For a *behavioural* field it
+#: means the checkpoint was trained against whatever the default was at the
+#: time — which is the value here, so a run that has since moved off that
+#: default is a mismatch. For a *shape* field the state-dict load already
+#: refuses a real difference loudly, so absence there is genuinely
+#: uninformative and maps to :data:`_MISSING`.
+#:
+#: Every entry in :data:`_CONFIG_COMPAT_FIELDS` must appear here; a test pins
+#: that, so a new field cannot be added without deciding how an older sidecar
+#: should be read.
+_LEGACY_VALUE_FOR_ABSENT_FIELD: dict[str, Any] = {
+    # Shape: absence is uninformative (the weight load is the real guard).
+    "hidden_size": _MISSING,
+    "num_heads": _MISSING,
+    "num_kv_heads": _MISSING,
+    "intermediate_size": _MISSING,
+    "num_layers": _MISSING,
+    "vocab_size": _MISSING,
+    # Behaviour at the time each field was introduced.
+    "max_seq_len": 512,
+    "use_glu": False,
+    "num_experts": 0,
+    "top_k": 0,
+    "attn_impl": "mha",
+    "mlp_impl": "mlp",
+    "norm_impl": "layer_norm",
+    "use_kv_cache": False,
+    "pos_encoding_learned": False,
+    "mlp_activation": "gelu",
+    "norm_first": True,
+    "qkv_bias": True,
+    "mlp_bias": True,
+    "lm_head_bias": True,
+    "use_rope": False,
+    "rope_theta": 10000.0,
+    "use_alibi": False,
+    "scale_embeddings": True,
+}
+
+
 def _model_config_mismatches(expected: dict, actual: dict) -> dict[str, tuple[Any, Any]]:
     """Return ``{field: (ckpt_value, current_value)}`` for every
     architecture-defining config field where the two sidecars disagree.
@@ -154,10 +199,19 @@ def _model_config_mismatches(expected: dict, actual: dict) -> dict[str, tuple[An
     """
     mismatches: dict[str, tuple[Any, Any]] = {}
     for field in _CONFIG_COMPAT_FIELDS:
-        if field not in expected or field not in actual:
+        # A sidecar written before this field existed simply has no entry for
+        # it. Skipping those silently was a defect: the absent side means "the
+        # checkpoint was trained with whatever the default was THEN", and if
+        # the current run has since moved off that default, resuming loads
+        # weights into a model that is a different function. Measured: a
+        # checkpoint whose sidecar predates ``use_alibi`` resumed cleanly with
+        # ``use_alibi=True`` now on — ALiBi versus no position encoding at all.
+        actual_value = actual.get(field, _LEGACY_VALUE_FOR_ABSENT_FIELD.get(field, _MISSING))
+        expected_value = expected.get(field, _MISSING)
+        if actual_value is _MISSING or expected_value is _MISSING:
             continue
-        if expected[field] != actual[field]:
-            mismatches[field] = (actual[field], expected[field])
+        if actual_value != expected_value:
+            mismatches[field] = (actual_value, expected_value)
     return mismatches
 
 
