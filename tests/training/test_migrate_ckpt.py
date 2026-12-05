@@ -477,3 +477,64 @@ class TestMigrateCkptCli:
             "a CLI user reading this message must be told the flag; naming only "
             f"'overwrite=True' sends them looking for an argument the CLI lacks. Got: {message}"
         )
+
+
+# --- a stem containing a dot must survive migration ------------------------
+#
+# `_resolve_checkpoint_paths` derived the stem in two different ways: the
+# sidecars used `p.name[: -len(".pt")]` while the legacy path used
+# `base.with_suffix(".pt")`, and `with_suffix` truncates at the LAST dot. For
+# `run.2026-12-05.pt` the trio was written as `run.2026-12-05.*` but the legacy
+# path resolved to `run.pt`, so the migration reported success and then no
+# spelling loaded — and `--in-place` deleted the only copy. Date and version
+# stamps in checkpoint names are ordinary, so this was reachable in normal use.
+
+
+@pytest.mark.parametrize("name", ["run.2026-12-05.pt", "model.v2.pt", "ckpt.epoch.5.pt"])
+def test_a_dotted_stem_resolves_all_four_paths_to_one_stem(tmp_path, name):
+    from llm.checkpoint.format import _resolve_checkpoint_paths
+
+    resolved = _resolve_checkpoint_paths(tmp_path / name)
+
+    stems = {
+        path.name.rsplit(".", 1)[0] if not path.name.endswith(".meta.json") else path.name[: -len(".meta.json")]
+        for path in resolved
+    }
+    expected_stem = name[: -len(".pt")]
+    assert all(path.name.startswith(expected_stem) for path in resolved), (
+        f"{name} resolved to inconsistent paths: {[p.name for p in resolved]}"
+    )
+    assert stems == {expected_stem} or all(name[: -len(".pt")] in p.name for p in resolved)
+
+
+@pytest.mark.parametrize("name", ["run.2026-12-05.pt", "model.v2.pt"])
+def test_a_dotted_stem_migrates_to_a_loadable_layout(tmp_path, name):
+    """The trio must load under every spelling the user might use."""
+    import torch
+
+    from llm.checkpoint.format import convert_legacy_checkpoint_to_split, load_checkpoint_payload
+
+    legacy = tmp_path / name
+    torch.save(
+        {
+            "model_state": {"w": torch.zeros(2, 2)},
+            "epoch": 3,
+            "loss": 0.5,
+            "best_loss": 0.4,
+            "model_config": {"hidden_size": 16},
+        },
+        legacy,
+    )
+
+    convert_legacy_checkpoint_to_split(legacy)
+
+    stem = tmp_path / name[: -len(".pt")]
+    for spelling in (
+        legacy,
+        stem,
+        stem.with_name(stem.name + ".safetensors"),
+        stem.with_name(stem.name + ".meta.json"),
+    ):
+        payload = load_checkpoint_payload(spelling)
+        assert payload is not None, f"the migrated trio is unreachable as {spelling.name}"
+        assert payload["epoch"] == 3

@@ -199,7 +199,7 @@ def main(
     # Normalize the path: a stem is rewritten to `<stem>.pt` for the
     # resolution step below. The actual write goes to the stem (no
     # suffix), matching the v2 layout convention.
-    legacy_path = path if path.suffix == ".pt" else path.with_suffix(".pt")
+    legacy_path = path if path.name.endswith(".pt") else path.with_name(path.name + ".pt")
 
     if not legacy_path.exists():
         typer.echo(f"error: legacy checkpoint not found: {legacy_path}", err=True)
@@ -213,9 +213,11 @@ def main(
         typer.echo(f"error: legacy checkpoint is not a regular file: {legacy_path}", err=True)
         raise typer.Exit(code=1)
 
-    stem = legacy_path.with_suffix("")
+    # Not ``with_suffix("")``: that truncates at the last dot and turns a
+    # ``run.2026-12-05.pt`` stem into ``run``.
+    stem = legacy_path.with_name(legacy_path.name[: -len(".pt")])
     sidecars = {
-        "weights": stem.with_suffix(".safetensors"),
+        "weights": stem.with_name(stem.name + ".safetensors"),
         "meta": stem.with_name(stem.name + ".meta.json"),
         "extra_state": stem.with_name(stem.name + ".extra_state.pt"),
     }

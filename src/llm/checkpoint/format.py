@@ -89,13 +89,28 @@ def _resolve_checkpoint_paths(name_or_path: str | Path) -> tuple[Path, Path, Pat
     the stem), or a path without an extension. The returned paths
     share the same stem, just with different suffixes — even for
     relative inputs.
+
+    The stem is computed ONCE and every path is built as ``stem + suffix``.
+    ``Path.with_suffix`` truncates at the LAST dot, so a name that already
+    contains one (``run.2026-12-05.pt``, ``model.v2.pt`` — date and version
+    stamps are normal in checkpoint names) produced a legacy path of
+    ``run.pt`` beside sidecars named ``run.2026-12-05.*``: the migration wrote a
+    trio the loader could not find under any spelling, and ``--in-place`` then
+    deleted the only copy.
     """
     p = Path(name_or_path)
-    stem = p.name[: -len(LEGACY_SUFFIX)] if p.suffix == LEGACY_SUFFIX else p.stem
+    # Strip whichever sidecar suffix the caller handed us; anything else is
+    # taken as the bare stem. Longest-first so ``.extra_state.pt`` wins over
+    # ``.pt`` — otherwise the extra_state file would resolve to a stem ending
+    # in ``.extra_state``.
+    stem = p.name
+    for suffix in (SAFETENSORS_SUFFIX, META_SUFFIX, EXTRA_STATE_SUFFIX, LEGACY_SUFFIX):
+        if stem.endswith(suffix):
+            stem = stem[: -len(suffix)]
+            break
     base = p.parent / stem
-    legacy = base.with_suffix(LEGACY_SUFFIX) if p.suffix == LEGACY_SUFFIX else base.with_name(stem + LEGACY_SUFFIX)
     return (
-        legacy,
+        base.with_name(stem + LEGACY_SUFFIX),
         base.with_name(stem + SAFETENSORS_SUFFIX),
         base.with_name(stem + META_SUFFIX),
         base.with_name(stem + EXTRA_STATE_SUFFIX),
@@ -544,7 +559,9 @@ def load_checkpoint_payload(path: str | Path) -> dict[str, Any] | None:
     instantiating a full :class:`CheckpointManager`.
     """
     legacy_path, safetensors_path, meta_path, extra_state_path = _resolve_checkpoint_paths(path)
-    stem = legacy_path.with_suffix("")
+    # ``with_suffix("")`` truncates at the last dot, so a dotted stem
+    # (``run.2026-12-05``) lost everything after it; strip the known suffix.
+    stem = legacy_path.with_name(legacy_path.name[: -len(LEGACY_SUFFIX)])
 
     # The split layout is authoritative whenever ANY split sidecar exists.
     # ``CheckpointManager.save_checkpoint`` writes only the split trio, and
@@ -625,9 +642,11 @@ def convert_legacy_checkpoint_to_split(
         ImportError: when ``safetensors`` is not installed.
     """
     legacy_path = Path(path)
-    if legacy_path.suffix != LEGACY_SUFFIX:
-        # Accept a stem; resolve to the legacy .pt next to it.
-        legacy_path = legacy_path.with_suffix(LEGACY_SUFFIX)
+    if not legacy_path.name.endswith(LEGACY_SUFFIX):
+        # Accept a stem; resolve to the legacy .pt next to it. Appending rather
+        # than ``with_suffix`` keeps a dotted stem intact (``run.2026-12-05``
+        # would otherwise become ``run.pt``).
+        legacy_path = legacy_path.with_name(legacy_path.name + LEGACY_SUFFIX)
     if not legacy_path.exists():
         raise CheckpointMigrationError(f"Legacy checkpoint not found: {legacy_path}")
     if not _safetensors_available():
@@ -640,7 +659,7 @@ def convert_legacy_checkpoint_to_split(
             "Install with `uv sync --extra compat` or `pip install llm[compat]`."
         )
 
-    stem = legacy_path.with_suffix("")
+    stem = legacy_path.with_name(legacy_path.name[: -len(LEGACY_SUFFIX)])
     safetensors_path = stem.with_name(stem.name + SAFETENSORS_SUFFIX)
     meta_path = stem.with_name(stem.name + META_SUFFIX)
     extra_state_path = stem.with_name(stem.name + EXTRA_STATE_SUFFIX)
