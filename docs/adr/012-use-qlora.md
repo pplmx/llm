@@ -22,7 +22,7 @@ Accepted
 2. **Block-wise Scaling**: 每 64 个元素一个 absmax scale
 3. **Full-Precision Adapters**: LoRA A/B 矩阵保持 fp16/bf16
 
-```python
+```text
 # 内存对比 (7B 模型)
 Full FT:  14GB (fp16) + 14GB (grads) = 28GB
 LoRA:     14GB (fp16) + 0.1GB = 14.1GB

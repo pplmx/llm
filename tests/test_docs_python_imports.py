@@ -112,3 +112,55 @@ def test_a_renamed_symbol_would_be_caught() -> None:
         imported = importlib.import_module(module)
         problems.extend(name for name in names if not hasattr(imported, name))
     assert problems == ["Configr"], problems
+
+
+# --- a block that does not parse must be reported, not skipped -------------
+#
+# `_llm_imports` above catches `SyntaxError` and `continue`s, because not every
+# fenced block is standalone-parseable (some are fragments with placeholders).
+# That tolerance is right for the import check but leaves a real gap: a block
+# that is *meant* to be runnable and has a typo is silently skipped, and the
+# reader's first paste fails. This separates the two cases — a fragment is
+# allowed to not parse, but it must say so.
+
+
+#: Markers that make a block deliberately non-parseable. A block carrying one is
+#: a fragment or a template; anything else must parse.
+_FRAGMENT_MARKERS = (
+    "...",
+    "<PATH>",
+    "<this repo>",
+    "your_",  # e.g. `your_model = ...`
+    "  # ...",
+)
+
+
+def _looks_like_a_fragment(block: str) -> bool:
+    stripped = block.strip()
+    if not stripped:
+        return True
+    return any(marker in stripped for marker in _FRAGMENT_MARKERS)
+
+
+def test_every_runnable_doc_block_parses() -> None:
+    """A fenced python block that is not a fragment must be valid Python.
+
+    The failure this prevents: a block with a typo (`modle = ...`, an unbalanced
+    bracket) is caught by `ast.parse`, swallowed by the import scan, and shipped
+    — the reader's first paste raises instead of the example teaching anything.
+    """
+    broken: list[str] = []
+    checked = 0
+    for path in _enforced_docs():
+        rel = path.relative_to(_DOCS.parent)
+        for index, block in enumerate(_PYTHON_BLOCK.findall(path.read_text(encoding="utf-8"))):
+            if _looks_like_a_fragment(block):
+                continue
+            checked += 1
+            try:
+                ast.parse(block)
+            except SyntaxError as exc:
+                broken.append(f"{rel}#{index} line {exc.lineno}: {exc.msg}")
+
+    assert checked > 20, f"only {checked} blocks were parse-checked; the scan is broken"
+    assert not broken, "documented python blocks that do not parse:\n  " + "\n  ".join(broken)

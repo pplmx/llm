@@ -94,14 +94,17 @@ llm train --task regression --no-amp   # 禁用
    框架的 `Config` 类提供了 `from_yaml` 方法来从 YAML 文件加载配置. 您可以在自己的训练脚本中调用此方法:
 
     ```python
-    from llm.training.core.config import Config
+from llm.training.core.config import Config
 
-    # 从 YAML 文件加载配置
-    config = Config.from_yaml("path/to/your/config.yaml")
+# 从 YAML 文件加载配置
 
-    # CLI 参数会覆盖 YAML 配置 (如上所示)
-    # 直接在命令行中使用 --lr, --batch-size 等参数覆盖 YAML 中的值
-    ```
+config = Config.from_yaml("path/to/your/config.yaml")
+
+# CLI 参数会覆盖 YAML 配置 (如上所示)
+
+# 直接在命令行中使用 --lr, --batch-size 等参数覆盖 YAML 中的值
+
+```text
 
    *注意: `llm train` 使用 `--config-path` 参数加载 YAML 配置. 如果您希望在自己的 Python 脚本中加载配置, 可以显式调用 `Config.from_yaml()`.*
 
