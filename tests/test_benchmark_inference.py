@@ -51,7 +51,14 @@ class _StubEngine:
     the reported rate depends only on the TOKEN COUNT.
     """
 
-    def __init__(self, generated: str, delay_seconds: float = 0.002):
+    #: 20 ms, not 2 ms. At 2 ms the sleep was the same order as scheduler jitter
+    #: on a loaded host (the full suite runs many tests in one process), so the
+    #: per-run denominator varied enough to move the char/word ratio outside the
+    #: 50% tolerance — the test passed in isolation and failed during a full run.
+    #: A 20 ms floor keeps the assertion about TOKEN COUNT rather than about how
+    #: busy the machine happened to be; the whole file still runs in well under a
+    #: second.
+    def __init__(self, generated: str, delay_seconds: float = 0.020):
         self._generated = generated
         self._delay = delay_seconds
 
