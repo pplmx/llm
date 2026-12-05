@@ -583,7 +583,11 @@
 
 - [ ] 建立模型仓库
 - [ ] 发布预训练模型权重
-- [ ] 提供模型卡片和文档
+- [x] 提供模型卡片和文档（`compat/model_card.py`: `ModelCardData` + `build_model_card`，
+  `save_pretrained` 默认写出 Hub 可渲染的 `README.md`（front matter 的 license / language /
+  tags / datasets / base_model + 模型细节表 + 训练摘要 + 用法 + 限制说明），`push_to_hub`
+  原样上传并以 repo 名作标题；架构事实取自刚写盘的 `config.json`，`huggingface_hub.ModelCard`
+  可解析；见 [inference guide](docs/guides/inference.md#model-card)）
 - [ ] 实现模型版本管理
 
 ---

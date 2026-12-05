@@ -627,6 +627,39 @@ with torch.no_grad():
 `model.eval()`。上面那个 roundtrip 测试也显式 `.eval()` 了两个模型，所以它验证的是
 权重等价，不覆盖模块状态。
 
+### Model card
+
+`save_pretrained` 默认同时写一份 `README.md` 模型卡片（`llm.compat.model_card`）：
+YAML front matter 是 Hub 索引用的元数据（`license` / `language` / `library_name` /
+`tags` / `datasets` / `base_model`），正文是模型细节表、训练信息、用法片段和限制说明。
+没有 `README.md` 的 repo 在 Hub 上渲染成空页——所以默认行为是写一张。
+
+卡片里的架构字段**直接取自刚写盘的 `config.json`**，两处不可能不一致。参数总量与可训练
+参数取自模型本身（PEFT 之后二者会不同，卡片会额外列一行）。
+
+```python
+from llm.compat.hf_publisher import build_model_card, save_pretrained
+
+card = build_model_card(
+    model,
+    model_name="my-llm",
+    license="apache-2.0",
+    language=("en", "zh"),
+    datasets=("tatsu-lab/alpaca",),
+    training_summary={"steps": 20000, "final loss": 1.87},
+)
+save_pretrained(model, "./my-llm", model_card=card)
+```
+
+`build_model_card(model, ...)` 从模型自身取架构事实与参数计数，所以发布方只需要提供
+卡片里无法推导的部分（名字、许可证、语言、数据、训练摘要），也就不会抄错维度。
+
+不想让发布方写 `README.md`（例如自己维护）时传 `write_card=False`；`push_to_hub` 会把
+两个参数原样透传，并默认用 repo 名作卡片标题（`alice/my-llm` → `# my-llm`）。
+
+`language` 不传表示「没有核实过」，此时 front matter 里不写这个字段，而不是默认成英文。
+`license` 与 `model_name` 不能为空——这两项正是卡片存在的理由。
+
 ### Limitations (Tier 3 follow-ups)
 
 - Only `architecture="llama"` is wired through. Qwen/Mistral

@@ -46,8 +46,10 @@ from typing import Any, Protocol, runtime_checkable
 import torch
 import torch.nn as nn
 
+from llm.compat.model_card import ModelCardData, write_model_card
 from llm.compat.weight_mapping import convert_our_weights
 from llm.models.decoder import DecoderModel
+from llm.utils.common import count_parameters
 
 logger = logging.getLogger(__name__)
 
@@ -245,7 +247,13 @@ class _SizedAttention(Protocol):
     head_dim: int
 
 
-def save_pretrained(model: DecoderModel, save_directory: str | Path) -> Path:
+def save_pretrained(
+    model: DecoderModel,
+    save_directory: str | Path,
+    *,
+    model_card: ModelCardData | None = None,
+    write_card: bool = True,
+) -> Path:
     """Save a :class:`DecoderModel` in HuggingFace-compatible format.
 
     Writes:
@@ -253,11 +261,19 @@ def save_pretrained(model: DecoderModel, save_directory: str | Path) -> Path:
     * ``config.json`` — Llama-style config; loadable by ``LlamaConfig``.
     * ``model.safetensors`` — state dict in Llama-style naming. Roundtrip-
       loadable by :func:`llm.compat.hf_loader.from_pretrained`.
+    * ``README.md`` — a Hub-renderable model card (see
+      :mod:`llm.compat.model_card`), unless ``write_card=False``.
 
     Args:
         model: A trained :class:`DecoderModel` instance.
         save_directory: Local directory to write into. Created if it
             doesn't exist.
+        model_card: Publishing facts (name, license, language, training
+            summary …) for the card. When ``None`` a card is built from the
+            saved config with defaults — a repo with no card renders as an
+            empty Hub page, so the default is to publish one.
+        write_card: Set ``False`` to write only weights + config, e.g. when
+            the caller maintains its own ``README.md``.
 
     Returns:
         The resolved ``save_directory`` path.
@@ -306,10 +322,60 @@ def save_pretrained(model: DecoderModel, save_directory: str | Path) -> Path:
         json.dump(hf_config, f, indent=2)
     logger.info(f"Wrote HF config to {config_path}")
 
+    # 3. Model card, rendered from the config just written so the two cannot
+    # disagree. Optional because a caller may own the README.
+    if write_card:
+        card = model_card if model_card is not None else build_model_card(model)
+        card_path = write_model_card(card, save_directory)
+        logger.info(f"Wrote model card to {card_path}")
+
     return save_directory
 
 
+# --- model card ------------------------------------------------------------
+
+
+def build_model_card(model: DecoderModel, **card_fields: Any) -> ModelCardData:
+    """Derive a model card for ``model``, with optional publishing overrides.
+
+    The architecture facts come from the same config payload
+    :func:`save_pretrained` writes, so a caller never has to restate them (and
+    cannot restate them wrongly). The parameter counts come from the live
+    module rather than the config: a config says what the architecture is, and
+    only the module knows what PEFT wrapping is currently applied — exactly the
+    case where total and trainable diverge.
+
+    Args:
+        model: The model to describe.
+        **card_fields: Any :class:`~llm.compat.model_card.ModelCardData` field
+            except the derived architecture ones — typically ``model_name``,
+            ``license``, ``language``, ``tags``, ``datasets``, ``base_model``
+            and ``training_summary``.
+
+    Returns:
+        Card data ready to pass to ``save_pretrained(..., model_card=...)`` or
+        to render directly with :meth:`ModelCardData.render`.
+    """
+    total, trainable = count_parameters(model)
+    return ModelCardData.from_model_config(
+        _build_hf_config(model),
+        total_parameters=total,
+        trainable_parameters=trainable,
+        **card_fields,
+    )
+
+
 # --- push_to_hub -----------------------------------------------------------
+
+
+def _default_card_for_repo(model: DecoderModel, repo_id: str) -> ModelCardData:
+    """Build the default card for ``repo_id``, titled after the repo name.
+
+    ``repo_id`` is ``namespace/name``; the card heading uses ``name`` alone,
+    because a title reading ``# alice/my-llm`` duplicates what the Hub page
+    header already shows.
+    """
+    return build_model_card(model, model_name=repo_id.rsplit("/", 1)[-1])
 
 
 def push_to_hub(
@@ -321,6 +387,8 @@ def push_to_hub(
     commit_message: str = "Upload model",
     exist_ok: bool = True,
     save_directory: str | Path | None = None,
+    model_card: ModelCardData | None = None,
+    write_card: bool = True,
 ) -> str:
     """Save the model locally and push to a HuggingFace Hub repo.
 
@@ -339,6 +407,11 @@ def push_to_hub(
         exist_ok: Don't raise if the repo already exists.
         save_directory: Optional staging dir; defaults to a temporary
             directory under the system temp path.
+        model_card: Card data forwarded to :func:`save_pretrained`. When
+            ``None`` the card is derived from the saved config, with its title
+            taken from the repo name (``"alice/my-llm"`` → ``"my-llm"``) so the
+            Hub page is not headed by the placeholder default.
+        write_card: Forwarded to :func:`save_pretrained`.
 
     Returns:
         The HF Hub URL of the pushed repo (e.g.
@@ -372,10 +445,14 @@ def push_to_hub(
                 commit_message=commit_message,
                 exist_ok=exist_ok,
                 save_directory=_staging,
+                model_card=model_card,
+                write_card=write_card,
             )
     save_directory = Path(save_directory)
 
-    save_pretrained(model, save_directory)
+    if write_card and model_card is None:
+        model_card = _default_card_for_repo(model, repo_id)
+    save_pretrained(model, save_directory, model_card=model_card, write_card=write_card)
 
     api = HfApi(token=token)
     api.create_repo(repo_id=repo_id, private=private, exist_ok=exist_ok)
