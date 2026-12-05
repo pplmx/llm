@@ -588,7 +588,12 @@
   tags / datasets / base_model + 模型细节表 + 训练摘要 + 用法 + 限制说明），`push_to_hub`
   原样上传并以 repo 名作标题；架构事实取自刚写盘的 `config.json`，`huggingface_hub.ModelCard`
   可解析；见 [inference guide](docs/guides/inference.md#model-card)）
-- [ ] 实现模型版本管理
+- [x] 实现模型版本管理（三块拼成：① 每个 checkpoint 的 `meta.json` 记录产出它的 `llm_version`，
+  resume 时经 `CheckpointManager.loaded_llm_version` 与日志暴露，旧 checkpoint 报 `unstamped`
+  而非猜版本；② `llm inspect-ckpt` 只读 `meta.json` 不加载权重，`--all` 列出目录内全部快照并按
+  数字 epoch 排序、`--json` 供脚本消费、`--diff` 用与 resume 相同的比较做兼容性预检（不一致退出码
+  2）；③ 检查点 sidecar 的架构字段跨版本兼容——旧 sidecar 缺字段时按"该字段引入时的默认值"解读，
+  而不是静默放行；见 [CLI 参考](docs/reference/cli.md)）
 
 ---
 
