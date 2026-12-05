@@ -147,13 +147,33 @@ class StreamingTextDataset(IterableDataset):
                     state.line_index = line_idx + 1
                     continue
                 raise
-            token_buffer.extend(encoded)
+            # ``token_buffer.extend`` mutates the list in place. Because
+            # ``state.token_buffer`` may still be the SAME object (the list
+            # copied at the top of ``__iter__``, or the slice assigned below),
+            # an in-place extend made the persisted buffer hold tokens that had
+            # not been emitted yet — measured: a snapshot taken after three
+            # chunks carried 33 tokens against a window of 16, and a resume
+            # replayed 32 of them. Rebind instead, so the persisted buffer only
+            # ever holds the post-window tail.
+            token_buffer = [*token_buffer, *encoded]
             state.line_index = line_idx + 1
-            state.token_buffer = token_buffer
 
             while len(token_buffer) >= self.max_seq_len:
                 chunk = token_buffer[: self.max_seq_len]
-                token_buffer = token_buffer[self.max_seq_len - self.overlap :] if self.overlap > 0 else []
+                # ``overlap`` is a STRIDE, not a token sink: the tail after
+                # each window must carry into the next one. The ``else []``
+                # this replaces did not "drop the overlap" — with the default
+                # ``overlap=0`` (which every ``stream_lm`` run uses) it
+                # discarded the ENTIRE remaining buffer at every window
+                # boundary, so a line longer than one window contributed a
+                # single window and the rest vanished. Measured: a 2048-token
+                # line at ``max_seq_len=512`` yielded 512 tokens; through the
+                # real DataModule an 800-line corpus reached the model with
+                # 72.7% of its tokens (27.3% silently dropped), and 73.7% was
+                # lost on document-length lines. No error, no warning, and the
+                # dropped remainder is not recoverable from the persisted
+                # ``state.token_buffer``.
+                token_buffer = token_buffer[self.max_seq_len - self.overlap :]
                 state.token_buffer = token_buffer
 
                 input_ids = torch.tensor(chunk, dtype=torch.long)

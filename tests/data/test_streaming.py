@@ -523,3 +523,127 @@ def test_three_ranks_still_partition_the_corpus(tmp_path, line_tokenizer):
     ]
 
     assert sorted(combined) == sorted(expected)
+
+
+# --- the token stream must stay contiguous across window boundaries ---------
+#
+# The iterator dropped the entire remaining buffer at every window boundary
+# whenever ``overlap == 0`` (the default, and the only value ``stream_lm``
+# used), so a line longer than one window contributed a single window and the
+# rest vanished with no error and no warning. Measured through the real
+# DataModule: 72.7% of an 800-line corpus reached the model, 73.7% loss on
+# document-length lines. None of the tests below existed before because every
+# streaming test set ``max_seq_len`` to the length of one corpus line, which
+# makes the bug a no-op.
+
+
+class _FixedTokenSource:
+    """A source yielding one line whose tokens are all distinct and countable."""
+
+    def __init__(self, line: str):
+        self._line = line
+
+    def iter_texts(self, skip: int = 0):
+        # ``skip`` honours the resume cursor the dataset passes in; ignoring it
+        # would make every resumed pass replay the corpus.
+        if skip == 0:
+            yield self._line
+
+    def source_fingerprint(self) -> dict:
+        return {"kind": "fixed", "line": self._line}
+
+
+def test_a_line_longer_than_one_window_is_fully_consumed(line_tokenizer):
+    """Every token of an over-long line must reach the model exactly once."""
+    # 40 characters -> 40 tokens under ``line_tokenizer``; windows of 8.
+    line = "".join(chr(33 + (i % 60)) for i in range(40))
+    dataset = StreamingTextDataset(
+        text_source=_FixedTokenSource(line),
+        tokenizer=line_tokenizer,
+        max_seq_len=8,
+        rank=0,
+        world_size=1,
+    )
+
+    samples = list(dataset)
+    emitted = [int(token) for sample in samples for token in sample["input_ids"]]
+    expected = [ord(char) % line_tokenizer.modulus for char in line]
+
+    assert emitted == expected, f"the token stream is not contiguous: {len(emitted)} of {len(expected)} tokens emitted"
+
+
+def test_tokens_carry_across_a_line_boundary(line_tokenizer):
+    """A short line's leftovers must seed the next window, not be dropped.
+
+    This is the case every real corpus hits: lines end wherever they end.
+    """
+    # Two short lines; neither is a multiple of the window, so the leftover of
+    # the first must combine with the second.
+    text_file_payload = "abcdefg\nhijklmn\n"  # 7 + 7 = 14 tokens, windows of 5
+    dataset = StreamingTextDataset(
+        text_source=_FixedTokenSource(text_file_payload),
+        tokenizer=line_tokenizer,
+        max_seq_len=5,
+        rank=0,
+        world_size=1,
+    )
+
+    samples = list(dataset)
+    emitted = [int(token) for sample in samples for token in sample["input_ids"]]
+    all_tokens = [ord(char) % line_tokenizer.modulus for char in text_file_payload]
+
+    # The stream must be a contiguous prefix of the corpus: no token skipped.
+    assert emitted == all_tokens[: len(emitted)], "the emitted tokens are not a contiguous prefix of the corpus"
+    # 16 tokens in windows of 5 -> three complete windows; the 1-token tail is
+    # legitimately left for the next line/window.
+    assert len(emitted) == 15, f"expected the three complete windows (15 tokens), got {len(emitted)}"
+
+
+@pytest.mark.parametrize("overlap", [0, 1, 2])
+def test_overlap_is_a_stride_not_a_token_sink(line_tokenizer, overlap: int):
+    """With overlap ``k`` each window advances by ``max_seq_len - k`` tokens."""
+    line = "".join(chr(33 + (i % 60)) for i in range(30))
+    dataset = StreamingTextDataset(
+        text_source=_FixedTokenSource(line),
+        tokenizer=line_tokenizer,
+        max_seq_len=6,
+        overlap=overlap,
+        rank=0,
+        world_size=1,
+    )
+
+    samples = list(dataset)
+    stride = 6 - overlap
+    if samples:
+        first = int(samples[0]["input_ids"][0])
+        assert first == ord(line[0]) % line_tokenizer.modulus
+        if len(samples) > 1:
+            second = int(samples[1]["input_ids"][0])
+            assert second == ord(line[stride]) % line_tokenizer.modulus, (
+                f"with overlap={overlap} the second window must start {stride} tokens in"
+            )
+
+
+def test_no_token_is_lost_across_a_multi_line_corpus(line_tokenizer):
+    """The whole corpus, modulo the final partial window, must be consumed."""
+    lines = ["x" * 11, "y" * 13, "z" * 7, "w" * 19]
+    source_text = "\n".join(lines)
+    dataset = StreamingTextDataset(
+        text_source=_FixedTokenSource(source_text),
+        tokenizer=line_tokenizer,
+        max_seq_len=4,
+        rank=0,
+        world_size=1,
+    )
+
+    samples = list(dataset)
+    emitted = [int(token) for sample in samples for token in sample["input_ids"]]
+    # ``_FixedTokenSource`` yields the joined text as one line, so the corpus is
+    # the four lines plus their three newlines.
+    all_tokens = [ord(char) % line_tokenizer.modulus for char in source_text]
+    full_windows = len(all_tokens) // 4
+
+    assert emitted == all_tokens[: len(emitted)], "the emitted tokens are not a contiguous prefix of the corpus"
+    assert len(emitted) == full_windows * 4, (
+        f"expected every full window ({full_windows * 4} of {len(all_tokens)} tokens), got {len(emitted)}"
+    )

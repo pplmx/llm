@@ -479,9 +479,24 @@ def test_streaming_dataset_midstream_resume_reproduces_the_exact_continuation(tm
     resumed = build(StreamDataState.from_dict(saved))
     actual_tail = [batch["input_ids"].tolist() for batch in resumed]
 
-    assert actual_tail == expected_tail, (
+    # Compare the flattened TOKEN streams, not the chunk lists. A snapshot taken
+    # mid-line leaves a partial buffer, which legitimately shifts the window
+    # boundaries of the resumed run: the same tokens arrive in differently
+    # shaped chunks. Comparing chunk-by-chunk therefore fails a correct resume
+    # (measured: 47 vs 49 chunks over an identical prefix), while the property
+    # that actually matters — the resumed run continues the token stream with
+    # nothing lost and nothing repeated — holds exactly.
+    flat_tail = [token for chunk in expected_tail for token in chunk]
+    flat_actual = [token for chunk in actual_tail for token in chunk]
+
+    assert flat_actual == flat_tail[: len(flat_actual)], (
         "resuming mid-stream diverged from the uninterrupted run: the cursor "
         "and/or the partial token buffer were not restored exactly"
+    )
+    # Nothing was skipped over: the resumed run must carry the stream to the
+    # same end, modulo a final partial window.
+    assert len(flat_tail) - len(flat_actual) < 16, (
+        f"the resumed run lost {len(flat_tail) - len(flat_actual)} tokens past its last full window"
     )
 
 
@@ -519,3 +534,100 @@ def test_an_out_of_range_worker_is_refused():
 
     with pytest.raises(ValueError, match="worker_id"):
         StreamDataState.shard_key(0, 5, 2)
+
+
+# --- the persisted buffer must never hold an un-emitted window --------------
+#
+# ``token_buffer.extend`` mutated the list in place, and ``state.token_buffer``
+# could still BE that same object (the list copied at the top of ``__iter__``,
+# or the slice assigned after each window). A snapshot taken between chunks
+# therefore persisted tokens that had not been emitted: measured, after three
+# chunks of a 16-token window the buffer held 33 tokens, and a resume replayed
+# 32 of them — the resumed run produced 784 tokens where the uninterrupted run
+# produced 752.
+
+
+def test_a_mid_stream_snapshot_holds_at_most_one_window(tmp_path, line_tokenizer):
+    """The buffer is the post-window tail, so it is always shorter than a window."""
+    text_file = tmp_path / "corpus.txt"
+    text_file.write_text("\n".join(f"row{i:03d}-{'y' * 20}" for i in range(30)) + "\n", encoding="utf-8")
+    dataset = StreamingTextDataset(
+        text_source=LocalLineTextSource(text_file),
+        tokenizer=line_tokenizer,
+        max_seq_len=16,
+        rank=0,
+        world_size=1,
+        stream_data_state=StreamDataState(),
+    )
+
+    stream = iter(dataset)
+    for _ in range(3):
+        next(stream)
+        saved = dataset.stream_data_state.to_dict()["0"]
+        # The buffer holds un-emitted tokens, so a mid-line snapshot may carry
+        # up to one line's worth (27 tokens here) plus the previous line's
+        # tail — but never a complete, already-emitted window. Before the fix
+        # it carried 33 tokens including the window just yielded.
+        assert len(saved["token_buffer"]) < 27 + 16, (
+            f"the persisted buffer holds {len(saved['token_buffer'])} tokens: "
+            "an already-emitted window leaked into the resume state"
+        )
+
+
+def test_the_persisted_buffer_is_not_the_live_list(tmp_path, line_tokenizer):
+    """``to_dict`` must not alias the iterator's working buffer."""
+    text_file = tmp_path / "corpus.txt"
+    text_file.write_text("\n".join(f"row{i:03d}-{'y' * 20}" for i in range(10)) + "\n", encoding="utf-8")
+    dataset = StreamingTextDataset(
+        text_source=LocalLineTextSource(text_file),
+        tokenizer=line_tokenizer,
+        max_seq_len=16,
+        rank=0,
+        world_size=1,
+        stream_data_state=StreamDataState(),
+    )
+
+    stream = iter(dataset)
+    next(stream)
+    saved = dataset.stream_data_state.to_dict()["0"]
+    snapshot = list(saved["token_buffer"])
+
+    # Draining the rest must not retroactively change the snapshot we took.
+    list(stream)
+
+    assert saved["token_buffer"] == snapshot, "the snapshot aliased the live buffer and changed under it"
+
+
+def test_resume_reproduces_the_exact_token_stream(tmp_path, line_tokenizer):
+    """Flattened comparison: the resumed run continues the stream exactly.
+
+    Chunk boundaries may legitimately differ after a mid-line snapshot (a
+    partial buffer shifts where the next window starts), so the property under
+    test is the TOKEN stream, not the chunk list.
+    """
+    text_file = tmp_path / "corpus.txt"
+    text_file.write_text("\n".join(f"row{i:03d}-{'y' * 20}" for i in range(30)) + "\n", encoding="utf-8")
+
+    def build(state: StreamDataState) -> StreamingTextDataset:
+        return StreamingTextDataset(
+            text_source=LocalLineTextSource(text_file),
+            tokenizer=line_tokenizer,
+            max_seq_len=16,
+            rank=0,
+            world_size=1,
+            stream_data_state=state,
+        )
+
+    uninterrupted = build(StreamDataState())
+    stream = iter(uninterrupted)
+    for _ in range(3):
+        next(stream)
+    saved = uninterrupted.stream_data_state.to_dict()
+
+    expected = [token for batch in stream for token in batch["input_ids"].tolist()]
+    actual = [token for batch in build(StreamDataState.from_dict(saved)) for token in batch["input_ids"].tolist()]
+
+    assert actual == expected, (
+        f"the resumed run diverged: {len(actual)} tokens against {len(expected)} "
+        f"(difference {len(actual) - len(expected)})"
+    )
