@@ -33,6 +33,7 @@ from llm.checkpoint.format import (
     SAFETENSORS_SUFFIX,
     _discover_epoch_snapshots,
     _model_config_mismatches,
+    _producing_version,
     _resolve_checkpoint_paths,
     _safetensors_available,
     _save_extra_state_pt,
@@ -60,6 +61,9 @@ class CheckpointManager:
         self.logger = logger
         self.best_loss = float("inf")
         self.loaded_extra_state: dict | None = None
+        #: ``llm`` version that produced the checkpoint most recently loaded, or
+        #: ``None`` for a checkpoint written before the stamp existed.
+        self.loaded_llm_version: str | None = None
         self.checkpoints_saved: list[Path] = []
         if self.rank == 0:
             Path(self.config.checkpoint_dir).mkdir(parents=True, exist_ok=True)
@@ -114,6 +118,11 @@ class CheckpointManager:
                 "best_loss": best_loss,
                 "model_config": model_config,
                 "save_id": save_id,
+                # Which release produced these weights. `format_version`
+                # only says how the trio is laid out; without this a
+                # checkpoint from an older build cannot be identified at
+                # all once its behaviour differs.
+                "llm_version": _producing_version(),
             },
             meta_path,
         )
@@ -445,8 +454,15 @@ class CheckpointManager:
         best_loss = payload.get("best_loss", float("inf"))
         self.best_loss = best_loss
         self.loaded_extra_state = payload.get("extra_state")
+        # Which release wrote these weights. `format_version` only describes the
+        # on-disk layout, so it cannot tell an operator whether a resumable
+        # checkpoint predates a behaviour change; older checkpoints have no
+        # stamp at all, which is itself the answer ("written before this was
+        # recorded").
+        self.loaded_llm_version = payload.get("llm_version")
         self.logger.info(
             f"✅ Resumed training from epoch {start_epoch} using checkpoint {ckp_path} "
-            f"(format={payload.get('format_version', 'legacy')})"
+            f"(format={payload.get('format_version', 'legacy')}, "
+            f"written by llm={self.loaded_llm_version or 'unstamped'})"
         )
         return start_epoch, best_loss

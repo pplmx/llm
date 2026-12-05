@@ -303,6 +303,18 @@ def _save_metadata_json(meta: dict[str, Any], path: Path) -> None:
     _atomic_write_bytes(path, payload.encode("utf-8"))
 
 
+def _producing_version() -> str:
+    """The ``llm`` version writing this checkpoint.
+
+    Read from the package rather than the installed distribution metadata:
+    inside a source checkout (the normal case while developing) the metadata can
+    be absent or stale, while ``llm.__version__`` is always present.
+    """
+    from llm import __version__
+
+    return str(__version__)
+
+
 def _save_extra_state_pt(
     optimizer_state: dict[str, Any] | None,
     scheduler_state: dict[str, Any] | None,
@@ -460,6 +472,10 @@ def _load_split_checkpoint(stem_dir: Path) -> dict[str, Any] | None:
         "scaler_state": extra.get("scaler_state"),
         "extra_state": extra.get("extra_state"),
         "format_version": meta.get("format_version"),
+        # Which release wrote these weights. Absent on checkpoints written
+        # before the stamp existed, which the reader reports as ``None``
+        # rather than guessing a version.
+        "llm_version": meta.get("llm_version"),
     }
 
 
@@ -685,6 +701,7 @@ def convert_legacy_checkpoint_to_split(
             "best_loss": payload.get("best_loss", float("inf")),
             "model_config": payload.get("model_config"),
             "save_id": migrated_save_id,
+            "llm_version": _producing_version(),
         },
         meta_path,
     )

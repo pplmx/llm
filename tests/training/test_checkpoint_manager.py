@@ -784,3 +784,66 @@ def test_every_compat_field_declares_how_absence_is_read():
 
     undeclared = [field for field in _CONFIG_COMPAT_FIELDS if field not in _LEGACY_VALUE_FOR_ABSENT_FIELD]
     assert not undeclared, f"these architecture-defining fields have no rule for an absent sidecar entry: {undeclared}"
+
+
+# --- every checkpoint records which release produced it ----------------------
+#
+# `format_version` describes the on-disk layout only. Without a version stamp a
+# checkpoint from an older build cannot be identified once its behaviour
+# differs, which is what blocks "which release wrote these weights?" — the
+# first question an operator asks about a checkpoint they did not create.
+
+
+def _latest_stem(checkpoint_manager) -> str:
+    """The split-layout stem a resume is pointed at (``.../latest``)."""
+    return str(Path(checkpoint_manager.config.checkpoint_dir) / "latest")
+
+
+def test_a_saved_checkpoint_records_the_producing_version(checkpoint_manager):
+    import json
+
+    import torch.nn as nn
+
+    from llm import __version__
+
+    checkpoint_manager.save_checkpoint(0, nn.Linear(4, 4), None, None, None, loss=0.5, model_config={"hidden_size": 32})
+    meta = json.loads((Path(checkpoint_manager.config.checkpoint_dir) / "latest.meta.json").read_text())
+
+    assert meta["llm_version"] == __version__
+
+
+def test_a_resume_reports_the_version_that_wrote_the_checkpoint(checkpoint_manager):
+    import torch.nn as nn
+
+    from llm import __version__
+
+    checkpoint_manager.save_checkpoint(0, nn.Linear(4, 4), None, None, None, loss=0.5, model_config={"hidden_size": 32})
+    checkpoint_manager.config.resume_from_checkpoint = _latest_stem(checkpoint_manager)
+
+    checkpoint_manager.load_checkpoint(nn.Linear(4, 4), None, None, None, device=DEFAULT_DEVICE)
+
+    assert checkpoint_manager.loaded_llm_version == __version__
+
+
+def test_a_checkpoint_written_without_the_stamp_reports_unstamped(checkpoint_manager):
+    """Older checkpoints have no such key. Loading must still work, and the
+    absence must be visible rather than guessed at."""
+    import json
+
+    import torch.nn as nn
+
+    from llm.checkpoint.format import _save_metadata_json
+
+    checkpoint_manager.save_checkpoint(0, nn.Linear(4, 4), None, None, None, loss=0.5, model_config={"hidden_size": 32})
+    ckpt_dir = Path(checkpoint_manager.config.checkpoint_dir)
+    meta_path = ckpt_dir / "latest.meta.json"
+    payload = json.loads(meta_path.read_text())
+    del payload["llm_version"]
+    _save_metadata_json(payload, meta_path)
+    # The weights and extra_state still carry their own stamps, so the trio
+    # stays consistent: this simulates an older release, not a partial save.
+
+    checkpoint_manager.config.resume_from_checkpoint = _latest_stem(checkpoint_manager)
+    checkpoint_manager.load_checkpoint(nn.Linear(4, 4), None, None, None, device=DEFAULT_DEVICE)
+
+    assert checkpoint_manager.loaded_llm_version is None
