@@ -304,8 +304,13 @@ def test_all_lists_every_snapshot_in_the_directory(ckpt_dir: Path):
     result = _run(str(ckpt_dir), "--all")
 
     assert result.exit_code == 0, result.output
+    # Check the row LABEL column, not a bare substring: the fixture path is a
+    # pytest temp directory whose name contains words this module asserts on,
+    # so a whole-output check can be satisfied by the path rather than the
+    # listing. An earlier version of this file had exactly that defect.
+    listed = [line.split()[0] for line in result.output.splitlines()[1:] if line.strip() and not line.startswith("-")]
     for name in ("latest", "best", "epoch_1", "epoch_2"):
-        assert name in result.output, f"{name} missing from the listing:\n{result.output}"
+        assert name in listed, f"{name} missing from the listing rows {listed}"
 
 
 def test_all_sorts_latest_and_best_first_then_epochs_by_number():
