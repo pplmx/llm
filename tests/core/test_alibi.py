@@ -47,7 +47,10 @@ class TestGetALiBiSlopes:
         pytest.importorskip("transformers", reason="transformers is the reference implementation")
         from transformers.models.bloom.modeling_bloom import _get_alibi_slopes
 
-        for num_heads in [1, 2, 4, 6, 8, 10, 12, 16, 20, 24, 32, 40, 56, 80]:
+        # Odd head counts are the ones a consecutive-exponent bug distorts
+        # most visibly (num_remaining is odd, so the last slope lands on an
+        # even exponent); mix them in on purpose.
+        for num_heads in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 16, 17, 20, 24, 32, 33, 40, 56, 64, 80]:
             got = get_alibi_slopes(num_heads)
             expected = _get_alibi_slopes(num_heads, device=torch.device("cpu"))
             assert torch.allclose(got, expected, atol=1e-12), (
