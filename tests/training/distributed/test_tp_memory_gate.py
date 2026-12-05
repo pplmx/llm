@@ -86,3 +86,45 @@ def test_every_multirank_spawn_uses_the_shared_gate():
     for helper in ("_run_parity_2d", "_run_flash_parity", "_run_mla_parity", "_run_wrap"):
         source = inspect.getsource(getattr(module, helper))
         assert "TP_MIN_FREE_BYTES" in source, f"{helper} does not consult the shared gate"
+
+
+# --- a distributed strategy that silently degrades must say so --------------
+#
+# `wrap_model_for_training` returns the model unchanged for DDP/FSDP on CPU,
+# which is correct — those wrappers need CUDA `device_ids`. But it did so
+# SILENTLY, so a config asking for `parallel_strategy: ddp` with several ranks on
+# CPU trained as a single process while the run reported the strategy it never
+# used. Nothing is wrong with the model; what is wrong is not being told.
+
+
+@pytest.mark.parametrize("strategy", ["ddp", "fsdp"])
+def test_a_multi_rank_cpu_request_warns_that_it_is_training_single_process(caplog, strategy: str):
+    import logging
+
+    import torch
+    import torch.nn as nn
+
+    from llm.training.distributed.parallel import wrap_model_for_training
+
+    model = nn.Linear(4, 4)
+    with caplog.at_level(logging.WARNING, logger="llm.training.distributed.parallel"):
+        result = wrap_model_for_training(model, parallel_strategy=strategy, device=torch.device("cpu"), world_size=2)
+
+    assert result is model, "the CPU path must still return the model unchanged"
+    assert strategy in caplog.text
+    assert "SINGLE process" in caplog.text, "the warning must say what actually happens"
+
+
+def test_a_single_rank_cpu_request_stays_quiet(caplog):
+    """world_size=1 is not a degradation — one rank IS the whole job."""
+    import logging
+
+    import torch
+    import torch.nn as nn
+
+    from llm.training.distributed.parallel import wrap_model_for_training
+
+    with caplog.at_level(logging.WARNING, logger="llm.training.distributed.parallel"):
+        wrap_model_for_training(nn.Linear(4, 4), parallel_strategy="ddp", device=torch.device("cpu"), world_size=1)
+
+    assert caplog.text == "", f"a single-rank run should not warn, got: {caplog.text}"

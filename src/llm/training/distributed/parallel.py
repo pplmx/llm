@@ -18,6 +18,7 @@ Note:
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterable
 from typing import Any, Literal, cast
 
@@ -29,6 +30,8 @@ from torch.nn.parallel import DistributedDataParallel
 from llm.training.distributed.pipeline import build_pipeline_model, is_pp, partition_decoder_model, pp_dp_layout
 from llm.training.distributed.pp_tp import PPTPRuntime
 from llm.training.distributed.tensor_parallel import apply_tensor_parallel, apply_tensor_parallel_stage
+
+logger = logging.getLogger(__name__)
 
 # State-dict strategy for FSDP save / load.
 #
@@ -455,7 +458,20 @@ def wrap_model_for_training(
         return model
 
     if parallel_strategy != "tp" and (world_size <= 1 or device.type != "cuda"):
-        # DDP/FSDP are no-ops for single-rank or CPU-only runs.
+        # DDP/FSDP are no-ops for single-rank or CPU-only runs. Returning the
+        # model unchanged is correct, but doing so SILENTLY is not: a config
+        # that asked for `parallel_strategy: ddp` with several ranks on CPU
+        # trains like a single process, and the run reports the strategy it
+        # never used. Whisper it.
+        if parallel_strategy in ("ddp", "fsdp") and world_size > 1:
+            logger.warning(
+                "parallel_strategy=%r requested with world_size=%d but device=%s: DDP/FSDP need CUDA "
+                "device_ids and are skipped, so this run trains as a SINGLE process with no gradient "
+                "all-reduce. Use CUDA for data-parallel training.",
+                parallel_strategy,
+                world_size,
+                device.type,
+            )
         return model
 
     if parallel_strategy == "ddp":
