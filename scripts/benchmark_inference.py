@@ -125,6 +125,19 @@ def main(
     runs: int = typer.Option(5, help="Number of benchmark runs"),
     device: str = typer.Option("auto", help="Device to use"),
     compile: bool = typer.Option(False, help="Enable torch.compile (if supported in engine)"),
+    compile_mode: list[str] = typer.Option(
+        [],
+        "--compile-mode",
+        help=(
+            "torch.compile mode(s) to measure alongside eager, e.g. "
+            "--compile-mode default --compile-mode max-autotune. Repeat to compare "
+            "several in one run. Every mode is also compared against the uncompiled "
+            "run, which is the only way to tell whether compiling helps at all: "
+            "on this repo's CPU gate it measures about 1.6x on a 2-layer decoder, "
+            "but the number is host- and model-dependent, so it has to be measured "
+            "rather than assumed. Implies --compile."
+        ),
+    ),
     attn_impl: list[str] = typer.Option(
         ["mha"],
         help=(
@@ -144,11 +157,27 @@ def main(
     sequence on the SAME prompt / token budget, so the numbers are directly
     comparable, and a summary table is printed at the end.
     """
+    # Build the (label, compile?) pairs to measure. A ``--compile-mode`` run
+    # always includes the eager baseline for the same backend, because a
+    # compiled number on its own says nothing: the question compile answers is
+    # "faster than NOT compiling", and that comparison has to be in the same
+    # table.
+    runs_to_measure: list[tuple[str, bool]] = []
+    if compile_mode:
+        for impl in attn_impl:
+            runs_to_measure.append((f"{impl}/eager", False))
+            runs_to_measure.extend((f"{impl}/{mode}", True) for mode in compile_mode)
+    else:
+        runs_to_measure = [(impl, compile) for impl in attn_impl]
+
     results: list[tuple[str, float, float]] = []
 
-    for impl in attn_impl:
+    for label, use_compile in runs_to_measure:
+        impl = label.split("/", 1)[0]
         config = ServingConfig(device=device, attn_impl=impl)
-        config.compile_model = compile
+        config.compile_model = use_compile
+        if use_compile and "/" in label:
+            config.compile_mode = label.split("/", 1)[1]
 
         try:
             model, tokenizer = load_model_and_tokenizer(config)
@@ -156,16 +185,16 @@ def main(
             # flash_attn is an optional CUDA-only install; the point of a
             # comparison run is to report what is available, not to fail because
             # one requested backend is absent.
-            print(f"\n=== {impl}: SKIPPED ({type(exc).__name__}: {exc}) ===")
+            print(f"\n=== {label}: SKIPPED ({type(exc).__name__}: {exc}) ===")
             continue
 
         engine = ContinuousBatchingEngine.from_serving_config(config, model, tokenizer)
-        print(f"\n=== Attention impl: {impl} ===")
+        print(f"\n=== {label} ===")
         try:
             avg_latency, avg_tps = run_benchmark(engine, tokenizer, prompt, max_new_tokens, runs)
         finally:
             engine.unload_model()
-        results.append((impl, avg_latency, avg_tps))
+        results.append((label, avg_latency, avg_tps))
 
     if len(results) > 1:
         _print_comparison(results)

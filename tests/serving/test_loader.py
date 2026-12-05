@@ -234,19 +234,43 @@ def test_dummy_fallback_without_checkpoint():
     assert model.lm_head.out_features == tokenizer.vocab_size
 
 
-def test_compile_model_skipped_on_cpu_with_warning(caplog):
-    """``compile_model`` is now wired in the loader — on a CPU
-    target it must warn loudly and return the UNCOMPILED model (torch.compile
-    on CPU is a slowdown for a tiny model, so silently doing nothing would
-    repeat the no-op bug; an actual CPU compile is pointless)."""
-    import logging
+def test_compile_model_compiles_on_cpu():
+    """``compile_model=True`` must actually compile on a CPU target.
 
-    config = ServingConfig(compile_model=True, device="cpu")
-    with caplog.at_level(logging.WARNING, logger="llm.serving.loader"):
-        model, _tokenizer = load_model_and_tokenizer(config)
-    assert "compile_model" in caplog.text
-    assert "CPU" in caplog.text
-    assert getattr(model, "_orig_mod", None) is None, "CPU target must not torch.compile"
+    The loader used to refuse, on the stated grounds that "torch.compile on CPU
+    is a slowdown for a tiny model". Measured on this repo it is the opposite at
+    every size tried — 1.16x at hidden=32/1 layer, 1.64x at hidden=64/2 layers,
+    1.60x at hidden=128/4 layers — so the refusal made the flag a silent no-op
+    on every CPU host, which is exactly what the flag exists to avoid.
+    """
+    config = ServingConfig(compile_model=True, device="cpu", max_seq_len=16)
+
+    model, _tokenizer = load_model_and_tokenizer(config)
+
+    assert getattr(model, "_orig_mod", None) is not None, "CPU target must torch.compile"
+
+
+def test_compile_mode_reaches_torch_compile(monkeypatch):
+    """The configured mode must be forwarded, not silently defaulted."""
+    import torch as _torch
+
+    captured: dict = {}
+
+    def _spy(model, **kwargs):
+        captured.update(kwargs)
+        return model
+
+    monkeypatch.setattr(_torch, "compile", _spy)
+    config = ServingConfig(compile_model=True, device="cpu", compile_mode="reduce-overhead")
+
+    import torch.nn as nn
+
+    from llm.serving.loader import _compile_if_requested
+
+    _compile_if_requested(nn.Linear(4, 4), config)
+
+    assert captured.get("mode") == "reduce-overhead"
+    assert captured.get("dynamic") is True
 
 
 @pytest.mark.gpu

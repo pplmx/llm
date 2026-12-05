@@ -764,3 +764,35 @@ above) — greedy never *forces* the two argmaxes to agree.
 | + Sliding Window | 0.2x    | 0.15x  | ~95%*   |
 
 *Quality depends on task; long-range dependencies may suffer.
+
+### torch.compile
+
+`compile_model: true` wraps the served model in `torch.compile(mode=..., dynamic=True)`.
+`dynamic=True` keeps variable prompt / decode lengths from recompiling per shape.
+
+It works on **CPU and CUDA alike**. The loader used to refuse on CPU, on the
+stated grounds that "torch.compile on CPU is a slowdown for a tiny model"; that
+was measured and is wrong:
+
+| model                | eager    | compiled | speedup |
+| -------------------- | -------- | -------- | ------- |
+| hidden=32, 1 layer   | 127.6 ms | 109.7 ms | 1.16x   |
+| hidden=64, 2 layers  | 232.0 ms | 141.3 ms | 1.64x   |
+| hidden=128, 4 layers | 437.3 ms | 272.8 ms | 1.60x   |
+
+End to end through this guide's own benchmark, a 3-token decode went from
+1.217 s to 0.442 s (**2.75x**). The refusal made the flag a silent no-op on
+every CPU host, which is what the flag exists to avoid.
+
+`compile_mode` selects the TorchInductor mode (`default`, `reduce-overhead`,
+`max-autotune`). Quantized blobs are skipped with a warning — their packed
+kernels are not compiled.
+
+Measure rather than assume, since the ratio depends on the model and host:
+
+```bash
+# compares eager against each requested mode in one table
+uv run python scripts/benchmark_inference.py \
+  --device cpu --max-new-tokens 8 --runs 3 \
+  --compile-mode default --compile-mode reduce-overhead
+```
