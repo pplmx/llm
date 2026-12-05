@@ -19,6 +19,7 @@
 | 依赖 group / entry points                           | [pyproject.toml](pyproject.toml)                                               |
 | pytest markers / 配置                               | [pytest.toml](pytest.toml)                                                     |
 | 全部 `just` 命令                                    | [Justfile](Justfile)                                                           |
+| 缺陷排查手法与检查清单（改代码前先读 §3/§4）        | [docs/audits/2026-11-19-defect-hunt-retrospective.md](docs/audits/2026-11-19-defect-hunt-retrospective.md) |
 
 ## 2. 仓库地图
 
