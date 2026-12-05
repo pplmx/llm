@@ -18,6 +18,7 @@ from llm.quantization._gptq_layer import GPTQQuantizedLinear, _pack_4bit
 from llm.quantization._module_utils import replace_module
 from llm.quantization._policy import LayerQuantPolicy, resolve_layer_policies
 from llm.quantization.calibration import CalibrationDataCollector
+from llm.quantization.targets import select_target_modules
 
 logger = logging.getLogger(__name__)
 
@@ -541,16 +542,9 @@ def quantize_model_gptq(
         raise ValueError("model has no nn.Linear modules; nothing to quantize.")
 
     if target_modules is not None:
-        target_set = set(target_modules)
-        all_names = {n for n, _ in linear_layers}
-        matched = target_set & all_names
-        if not matched:
-            available = sorted(all_names)[:10]
-            raise ValueError(
-                f"target_modules {list(target_set)} matched no nn.Linear. "
-                f"Available: {available}{'...' if len(all_names) > 10 else ''}"
-            )
-        targets = [(n, m) for n, m in linear_layers if n in target_set]
+        # Shared substring matching — the same rule prune / decompose / QAT use
+        # (see llm.quantization.targets), so one flag means one thing.
+        targets = select_target_modules(linear_layers, target_modules, what="nn.Linear")
     else:
         targets = linear_layers
 

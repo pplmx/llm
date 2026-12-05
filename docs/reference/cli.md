@@ -208,7 +208,7 @@ llm quantize gptq \
     [--act-order|--no-act-order] # 默认 off \
     --percdamp F                 # 默认 0.01 \
     --blocksize N                # 默认 128 \
-    --target-modules m1,m2,...   # 默认所有 nn.Linear
+    --target-modules m1,m2,...   # 按名字子串选层；默认所有 nn.Linear
 ```
 
 ### 退出码
@@ -279,7 +279,7 @@ llm quantize fp8 \
     [--calib-data PATH]          # 原始文本（每行一个样本）— static 专用，需配 --tokenizer \
     [--calib-data-tokens PATH]   # 预分词 .pt 文件 — static 专用，与 --calib-data 互斥 \
     [--tokenizer PATH]           # HF tokenizer 目录；static 且用 --calib-data 时需要 \
-    [--target-modules m1,m2,...] # 默认所有 nn.Linear
+    [--target-modules m1,m2,...] # 按名字子串选层；默认所有 nn.Linear
 ```
 
 校验规则（非法即退出码 1）：
@@ -306,7 +306,7 @@ llm prune \
     --output PATH          # 剪枝后模型输出路径 \
     --ratio F              # 每个 Linear 置零比例（0 < F < 1，默认 0.5）\
     --method magnitude|random  # 默认 magnitude（保留 |W| 大的项）\
-    [--target-modules s1,s2,...]  # 按名字子串剪枝；默认所有 Linear \
+    [--target-modules s1,s2,...]  # 按名字子串选层；默认所有 Linear \
     [--seed N]             # random 方法可复现种子
 ```
 
@@ -327,7 +327,7 @@ llm decompose \
     --model PATH           # torch.save blob（含 DecoderModel）\
     --output PATH          # 低秩模型输出路径 \
     --rank N | --rank-ratio F  # 必须二选一；N 为显式 rank，F 自动 rank = F * min(out, in) \
-    [--target-modules s1,s2,...]  # 默认所有 Linear
+    [--target-modules s1,s2,...]  # 按名字子串选层；默认所有 Linear
 ```
 
 校验规则（非法即退出码 1）：`--rank` 与 `--rank-ratio` 必须恰好提供其一；

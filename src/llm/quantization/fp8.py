@@ -24,6 +24,7 @@ import torch.nn as nn
 from llm.quantization._fp8_layer import FP8_MAX, Fp8QuantizedLinear, quantize_fp8_linear
 from llm.quantization._module_utils import replace_module
 from llm.quantization._policy import LayerQuantPolicy, resolve_layer_policies
+from llm.quantization.targets import select_target_modules
 
 logger = logging.getLogger(__name__)
 
@@ -116,14 +117,9 @@ def quantize_model_fp8(
     if not linear_layers:
         raise ValueError("model has no nn.Linear modules; nothing to quantize.")
 
-    if target_modules is not None:
-        target_set = set(target_modules)
-        matched = target_set & {n for n, _ in linear_layers}
-        if not matched:
-            raise ValueError(f"target_modules {list(target_set)} matched no nn.Linear.")
-        targets = [(n, m) for n, m in linear_layers if n in target_set]
-    else:
-        targets = linear_layers
+    # Shared substring matching, so this flag means the same thing here as in
+    # prune / decompose / the QAT wrapper (see llm.quantization.targets).
+    targets = select_target_modules(linear_layers, target_modules, what="nn.Linear")
 
     # --- per-layer effective configs (base + layer_policies overrides) ------
     effective_configs = resolve_layer_policies(

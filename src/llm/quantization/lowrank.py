@@ -22,6 +22,7 @@ import torch.nn as nn
 import torch.nn.functional as functional
 
 from llm.quantization._module_utils import replace_module
+from llm.quantization.targets import matches_target
 
 
 @dataclass
@@ -141,7 +142,7 @@ def decompose_model(model: nn.Module, config: LowRankConfig) -> dict:
     layers: list[tuple[str, int]] = []
     errors: list[float] = []
     for name, module in candidates:
-        if config.target_modules is not None and not any(tok in name for tok in config.target_modules):
+        if not matches_target(name, config.target_modules):
             continue
         if config.rank is not None:
             rank = config.rank

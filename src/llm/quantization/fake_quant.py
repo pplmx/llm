@@ -21,6 +21,8 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as functional
 
+from llm.quantization.targets import matches_target
+
 
 class _StraightThroughRound(torch.autograd.Function):
     """Round in the forward, identity gradient in the backward (STE)."""
@@ -166,9 +168,8 @@ class FakeQuantLinear(nn.Module):
 
 
 def _module_matches(name: str, target_modules) -> bool:
-    if not target_modules:
-        return True
-    return any(name.endswith(t) for t in target_modules)
+    """Kept as a thin alias; matching is the shared rule (llm.quantization.targets)."""
+    return matches_target(name, target_modules)
 
 
 def apply_fake_quant(
@@ -202,6 +203,13 @@ def apply_fake_quant(
             bits=bits,
             quant_activation=quant_activation,
         )
+        # Match the source layer's device and dtype. ``FakeQuantLinear``
+        # constructs its parameters in the default dtype, so a bf16/fp16 model
+        # would have its layers swapped for fp32 ones mid-graph and the next
+        # forward would fail on a dtype mismatch. (Latent today — the engine
+        # calls ``.to(device)`` without a dtype cast — but the wrapper is a
+        # public helper and the replacement must not change a layer's dtype.)
+        replacement = replacement.to(device=module.weight.device, dtype=module.weight.dtype)
         with torch.no_grad():
             replacement.weight.copy_(module.weight)
             if module.bias is not None and replacement.bias is not None:

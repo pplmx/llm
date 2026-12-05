@@ -28,6 +28,7 @@ import torch.nn as nn
 import torch.nn.functional as functional
 
 from llm.quantization._module_utils import replace_module
+from llm.quantization.targets import matches_target
 
 
 def _validate_ratio(ratio: float) -> float:
@@ -161,7 +162,7 @@ def prune_model(model: nn.Module, config: PruningConfig) -> float:
         raise ValueError("prune_model found no nn.Linear layers to prune.")
     pruned_any = False
     for name, module in candidates:
-        if config.target_modules is not None and not any(tok in name for tok in config.target_modules):
+        if not matches_target(name, config.target_modules):
             continue
         mask = _compute_mask(module.weight.detach(), config)
         replace_module(model, name, PrunedLinear.from_linear(module, mask, config.method))

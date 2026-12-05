@@ -187,3 +187,29 @@ def test_fake_quant_linear_learnable_scale_trains():
     out.sum().backward()
     assert layer.weight_scale_param.grad is not None, "learnable scale must get a gradient"
     assert torch.isfinite(layer.weight_scale_param.grad).all().item()
+
+
+# --- the replacement must keep the source layer's dtype --------------------
+#
+# `FakeQuantLinear` constructs its parameters in the default dtype, so swapping
+# it into a bf16/fp16 model produced fp32 layers mid-graph: the next forward
+# raised "mat1 and mat2 must have the same dtype". It is latent today only
+# because the engine calls `.to(device)` without a dtype cast, but
+# `apply_fake_quant` is a public helper and must not change a layer's dtype.
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16, torch.float16])
+def test_apply_fake_quant_preserves_the_layer_dtype(dtype: torch.dtype):
+    import torch.nn as nn
+
+    from llm.quantization.fake_quant import apply_fake_quant
+
+    model = nn.Sequential(nn.Linear(8, 8)).to(dtype)
+
+    apply_fake_quant(model)
+
+    layer = model[0]
+    assert layer.weight.dtype == dtype
+    # And the swapped module really runs inside the graph's dtype.
+    out = model(torch.randn(2, 8, dtype=dtype))
+    assert out.dtype == dtype
