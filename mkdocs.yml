@@ -162,6 +162,7 @@ nav:
       - guides/load_balance.md
       - guides/infinite.md
       - guides/multimodal_preprocess.md
+      - guides/multimodal_tokenizer.md
       - guides/quant_param_search.md
 
   - 💻 开发:

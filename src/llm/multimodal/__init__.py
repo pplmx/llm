@@ -21,6 +21,7 @@ from llm.multimodal.encoders import (
 )
 from llm.multimodal.model import ModalityFusion, MultimodalModel, build_multimodal_model
 from llm.multimodal.task import MultimodalTask
+from llm.multimodal.tokenizer import DiscreteImageTokenizer, quantize_nearest
 from llm.multimodal.vision import VisionTransformerBlock, VisionTransformerEncoder
 from llm.runtime.plugins import load_entry_point_registry
 
@@ -38,6 +39,7 @@ __all__ = [
     "MODALITY_ENCODER_REGISTRY",
     "AudioSpectrogramEncoder",
     "ContrastiveAligner",
+    "DiscreteImageTokenizer",
     "LinearModalityEncoder",
     "ModalityEncoder",
     "ModalityFusion",
@@ -49,6 +51,7 @@ __all__ = [
     "build_multimodal_model",
     "contrastive_loss",
     "ensure_multimodal_encoders_registered",
+    "quantize_nearest",
     "register_encoder",
     "spectrogram_to_tokens",
     "tokens_to_spectrogram",

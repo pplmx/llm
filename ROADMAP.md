@@ -460,7 +460,12 @@
   `{"input_ids","labels","modal_embeds"}`，`MODALITY_ENCODER_REGISTRY` 统一
   模态编码器注册；不硬改 `DecoderModel`——见 [ADR-013](docs/adr/013-multimodal-encoder-contract.md)）
 - [x] **实现模态特定的预处理器**（图像→token 预处理器研究切片 `multimodal/preprocess.py`: `patchify` 把 `[B,C,H,W]` 切成 `[B,N,C*p*p]` patch + `ImagePatchPreprocessor`（learned linear 投影 + ViT 式可学习 positional embedding）；CPU parity——patchify===手工切片参考、输出 `[B,N,embed]` 且确定、投影/pos_embed 可微；见 [docs/guides/multimodal_preprocess.md](docs/guides/multimodal_preprocess.md)）
-- [ ] 构建多模态 tokenizer
+- [x] 构建多模态 tokenizer（`multimodal/tokenizer.py`: `DiscreteImageTokenizer` 把连续的
+  `[B,N,embed_dim]` 图像 token 量化为有限词表的离散 id——VQ-style 码本 + 精确最近邻
+  （float64 搜索，避免 float16 在 768 维时平方上溢导致 argmin 恒为 0）+ k-means++ 初始化
+  （避免死码）+ 坍缩指标（`usage_fraction` / `perplexity`）+ straight-through 估计器 +
+  `vocabulary_offset` 与文本共用 id 空间；22 个测试对照暴力参考与理论边界；见
+  [multimodal tokenizer guide](docs/guides/multimodal_tokenizer.md)）
 
 ---
 
