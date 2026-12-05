@@ -23,7 +23,7 @@ from pathlib import Path
 
 import typer
 
-from llm.cli import migrate_ckpt
+from llm.cli import inspect_ckpt, migrate_ckpt
 from llm.cli.decompose import app as decompose_app
 from llm.cli.prune import app as prune_app
 from llm.cli.quantize import app as quantize_app
@@ -82,6 +82,23 @@ def migrate_ckpt_cmd(
 ) -> None:
     """Convert a legacy v0.0.5 ``.pt`` checkpoint to the v2 split layout."""
     migrate_ckpt.main(path=path, in_place=in_place, verify=verify, dry_run=dry_run, overwrite=overwrite)
+
+
+# ``inspect-ckpt`` also takes a positional path, so it is a root command for the
+# same reason as ``migrate-ckpt``.
+@app.command("inspect-ckpt", help="Read checkpoint metadata without loading the weights.")
+def inspect_ckpt_cmd(
+    target: Path = typer.Argument(..., help="A checkpoint stem, any file of its trio, or a directory."),
+    json_output: bool = typer.Option(False, "--json", help="Machine-readable output."),
+    verbose: bool = typer.Option(False, "--verbose", "-v", help="List every model-config field on its own line."),
+    diff_against: Path | None = typer.Option(
+        None,
+        "--diff",
+        help="Also report architecture fields that differ from this checkpoint; exit 2 on any mismatch.",
+    ),
+) -> None:
+    """Read checkpoint metadata without loading the weights."""
+    inspect_ckpt.main(target=target, json_output=json_output, verbose=verbose, diff_against=diff_against)
 
 
 if __name__ == "__main__":
