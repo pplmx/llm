@@ -141,10 +141,31 @@ class TestValueInference:
     """Writer-side Python → GGUFValueType mapping."""
 
     def test_scalar_mapping(self):
-        assert value_type(5) is GGUFValueType.INT64
+        # A plain int is typed by RANGE, not defaulted to INT64. llama.cpp reads
+        # the standard keys through typed accessors that require UINT32 and
+        # throw on anything else, and gguf-py's writer emits UINT32 for them —
+        # writing INT64 produced structurally valid GGUF that the reference
+        # reader rejected. This test previously pinned INT64.
+        assert value_type(5) is GGUFValueType.UINT32
+        assert value_type(0) is GGUFValueType.UINT32
         assert value_type(1.5) is GGUFValueType.FLOAT32
         assert value_type(True) is GGUFValueType.BOOL
         assert value_type("x") is GGUFValueType.STRING
+
+    def test_int_width_is_chosen_by_range(self):
+        """Only values that do not fit uint32 fall back to INT64."""
+        assert value_type(0xFFFFFFFF) is GGUFValueType.UINT32
+        assert value_type(0x100000000) is GGUFValueType.INT64
+        assert value_type(-1) is GGUFValueType.INT64
+
+    def test_int32_round_trips_through_encode_decode(self):
+        from llm.export.gguf.metadata import decode_value, encode_value
+
+        for value in (0, 1, 2048, 0xFFFFFFFF, 0x100000000, -1):
+            type_code, payload = encode_value(value)
+            decoded, consumed = decode_value(type_code.value, payload)
+            assert decoded == value, f"{value} round-tripped to {decoded}"
+            assert consumed == len(payload)
 
     def test_array_mapping(self):
         assert value_type([1, 2, 3]) is GGUFValueType.ARRAY

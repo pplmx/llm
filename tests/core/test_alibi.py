@@ -27,40 +27,36 @@ class TestGetALiBiSlopes:
         slopes = get_alibi_slopes(6)
         assert slopes.shape == (6,)
 
-    def test_non_power_of_2_extra_slopes_match_canonical(self):
-        """Extra-head slopes must match the canonical ALiBi reference (paper
-        appendix / official repo, and HF BLOOM ``_get_alibi_slopes``): the
-        extra heads use CONSECUTIVE exponents ``extra_start^1..^num_remaining``.
+    def test_non_power_of_2_extra_slopes_match_the_reference_implementation(self):
+        """Extra-head slopes must equal ``transformers``' own ALiBi slopes.
 
-        The previous odd-only exponents (1,3,5,...) diverged from every
-        reference, giving non-power-of-2 heads (e.g. 6/10/12/20/24...) steeper
-        linear biases than ALiBi specifies — heads 9+ of n=12 got
-        ``0.707^3`` instead of ``0.707^2``, etc. Pinned explicitly so a
-        regression to the odd scheme is caught."""
+        Extra heads use the base of the NEXT power of two with **odd**
+        exponents (1, 3, 5, ...) — the scheme in the ALiBi paper appendix, the
+        ofirpress reference implementation, and HF's ``_get_alibi_slopes``.
 
-        def canonical(num_heads: int) -> list[float]:
-            import math
+        The check calls that reference rather than re-deriving the formula. An
+        earlier version of this test carried a local ``canonical()`` helper
+        that implemented CONSECUTIVE exponents, so it agreed with a wrong
+        implementation in the same commit that introduced it: two sides both
+        written here, and green proved only self-consistency. With 12 heads the
+        consecutive scheme gives the tail ``[0.707, 0.5, 0.354, 0.25]`` where
+        every reference gives ``[0.707, 0.354, 0.177, 0.088]`` — four heads with
+        the wrong distance penalty, two sharing a slope, and the steep heads
+        ALiBi requires missing entirely.
+        """
+        pytest.importorskip("transformers", reason="transformers is the reference implementation")
+        from transformers.models.bloom.modeling_bloom import _get_alibi_slopes
 
-            def slopes_p2(n: int) -> list[float]:
-                start = 2 ** (-(2 ** -(math.log2(n) - 3)))
-                ratio = start
-                return [start * ratio**i for i in range(n)]
-
-            if math.log2(num_heads).is_integer():
-                return slopes_p2(num_heads)
-            cp2 = 2 ** math.floor(math.log2(num_heads))
-            slopes = slopes_p2(cp2)
-            extra_dims = num_heads - cp2
-            extra_start = 2 ** (-(2 ** -(math.log2(2 * cp2) - 3)))
-            ratio = extra_start
-            extra = [extra_start * ratio**i for i in range(extra_dims)]
-            return slopes + extra
-
-        for num_heads in [6, 10, 12, 20, 24, 40, 56, 80]:
-            got = get_alibi_slopes(num_heads).tolist()
-            assert got == pytest.approx(canonical(num_heads), rel=1e-6), (
-                f"slopes for {num_heads} heads diverge from canonical ALiBi: {got}"
+        for num_heads in [1, 2, 4, 6, 8, 10, 12, 16, 20, 24, 32, 40, 56, 80]:
+            got = get_alibi_slopes(num_heads)
+            expected = _get_alibi_slopes(num_heads, device=torch.device("cpu"))
+            assert torch.allclose(got, expected, atol=1e-12), (
+                f"slopes for {num_heads} heads diverge from the ALiBi reference:\n"
+                f"  ours      {got.tolist()}\n  reference {expected.tolist()}"
             )
+
+        # A power-of-two head count must not gain an extra tail.
+        assert get_alibi_slopes(8).numel() == 8
 
     def test_slopes_positive(self):
         """Test that all slopes are positive."""

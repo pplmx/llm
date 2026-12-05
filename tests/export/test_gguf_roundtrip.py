@@ -516,3 +516,65 @@ def test_gguf_dimensions_are_stored_innermost_first(roundtrip_config, tmp_path):
         checked += 1
 
     assert checked > 0, "the test model has no 2-D tensors to check"
+
+
+# --- the metadata types must be the ones llama.cpp expects -----------------
+#
+# The format is self-consistent without this: our reader is type-lenient, so
+# writing every integer as INT64 round-tripped fine. llama.cpp is not lenient —
+# it reads the standard keys through typed accessors that REQUIRE UINT32 and
+# throw ``key %s has wrong type %s but expected type %s`` otherwise, and
+# gguf-py's own writer emits UINT32 for the same keys. Verifying through
+# gguf-py is the external check; our own reader cannot see the difference.
+
+
+def test_standard_integer_metadata_is_uint32_like_the_reference_writer(roundtrip_config, tmp_path):
+    """Cross-check our file's metadata types against gguf-py's writer.
+
+    Both writers are asked to describe the same standard keys; a type that
+    differs is one llama.cpp would reject. gguf-py is installed as the format's
+    reference implementation, so it is the oracle here rather than a second copy
+    of our own assumptions.
+    """
+    gguf = pytest.importorskip("gguf", reason="gguf-py is the reference implementation")
+
+    from llm.export import export_to_gguf
+
+    torch.manual_seed(0)
+    model = _build_model(roundtrip_config).eval()
+    ours_path = tmp_path / "ours.gguf"
+    export_to_gguf(model, str(ours_path), model_config=roundtrip_config.model_dump())
+
+    ours = gguf.GGUFReader(str(ours_path))
+    ours_types = {key: reader.types[0] for key, reader in ours.fields.items()}
+
+    # The integer keys llama.cpp reads through ``uint32_t`` accessors.
+    for key in ("general.file_type", "general.quantization_version"):
+        assert key in ours_types, f"{key} missing from the export"
+        assert ours_types[key] == gguf.GGUFValueType.UINT32, (
+            f"{key} is written as {ours_types[key]!r}; llama.cpp requires UINT32 and throws on a mismatch"
+        )
+
+    # And the architecture-scoped lengths, which are only present when the
+    # exporter emits them.
+    for key in ("context_length", "embedding_length", "block_count"):
+        full = f"llm.{key}"
+        if full in ours_types:
+            assert ours_types[full] == gguf.GGUFValueType.UINT32, (
+                f"{full} is written as {ours_types[full]!r}; llama.cpp requires UINT32"
+            )
+
+
+def test_our_reader_still_accepts_the_uint32_form(roundtrip_config, tmp_path):
+    """Narrowing the written type must not break the self load-back path."""
+    from llm.export import export_to_gguf
+    from llm.export.gguf.loader import load_gguf_model
+
+    torch.manual_seed(0)
+    model = _build_model(roundtrip_config).eval()
+    path = tmp_path / "model.gguf"
+    export_to_gguf(model, str(path), model_config=roundtrip_config.model_dump())
+
+    reloaded = load_gguf_model(str(path))
+
+    assert reloaded is not None

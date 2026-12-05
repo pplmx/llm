@@ -66,6 +66,17 @@ def value_type(value: Any) -> GGUFValueType:
     if isinstance(value, str):
         return GGUFValueType.STRING
     if isinstance(value, int):
+        # A plain Python ``int`` carries no width, so the type has to be chosen
+        # by range rather than defaulting to INT64. llama.cpp reads the standard
+        # keys (``general.file_type``, ``{arch}.context_length``, …) through
+        # typed accessors that REQUIRE UINT32 and throw
+        # ``key %s has wrong type %s but expected type %s`` on anything else,
+        # and gguf-py's own writer emits UINT32 for the same keys — so a file
+        # we wrote as INT64 was structurally valid GGUF that the reference
+        # reader would not accept. Values outside the uint32 range stay INT64,
+        # which is the only case where the wider type is actually needed.
+        if 0 <= value <= 0xFFFFFFFF:
+            return GGUFValueType.UINT32
         return GGUFValueType.INT64
     if isinstance(value, float):
         return GGUFValueType.FLOAT32
@@ -109,6 +120,8 @@ def encode_value(value: Any) -> tuple[GGUFValueType, bytes]:
         return t, struct.pack("<B", int(value))
     if t == GGUFValueType.STRING:
         return t, encode_string(value)
+    if t == GGUFValueType.UINT32:
+        return t, struct.pack("<I", value)
     if t == GGUFValueType.INT64:
         return t, struct.pack("<q", value)
     if t == GGUFValueType.FLOAT32:
