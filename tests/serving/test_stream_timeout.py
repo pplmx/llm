@@ -27,10 +27,11 @@ from pydantic import ValidationError
 
 import llm.serving.routers.chat as chat_module
 import llm.serving.routers.generate as generate_module
+import llm.serving.routers.responses as responses_module
 from llm.serving.batch_engine import ContinuousBatchingEngine
 from llm.serving.config import ServingConfig
 from llm.serving.metrics import ServingMetrics
-from llm.serving.schemas import ChatCompletionRequest, ChatMessage, GenerationRequest
+from llm.serving.schemas import ChatCompletionRequest, ChatMessage, GenerationRequest, ResponsesRequest
 
 # --- F2: abandoned sync generator is closed (not left for GC) ---------------
 
@@ -414,3 +415,110 @@ def test_generate_nonstream_timeout_releases_engine_slot(tiny_model, device, stu
         time.sleep(0.05)
     slot = engine.slot_allocator.get_slot("nonstream-timeout-slot")
     assert slot == -1, f"KV slot must be freed after non-stream timeout, still = {slot}"
+
+
+# --- Responses streaming: concurrency limit and idle timeout ----------------
+#
+# The `/v1/responses` stream was written later than the other three and
+# reproduced neither of their two protections: it took no
+# ``inference_semaphore`` and applied no per-chunk idle timeout. Measured
+# before the fix, with ``max_concurrent_requests=1``, three concurrent streamed
+# responses all ran at once (peak 3 vs 1 on /generate and
+# /v1/chat/completions), and with ``request_timeout=0.2`` a backend that
+# stalled for 1.0s after the first chunk returned after 1.0s with no timeout
+# frame. Because no semaphore was held, the missing deadline was unbounded
+# rather than limited to ``max_concurrent_requests`` stalled streams.
+
+
+def _responses_request() -> ResponsesRequest:
+    return ResponsesRequest(input="hi", max_output_tokens=5)
+
+
+@pytest.mark.quick
+def test_responses_stream_stalled_stream_times_out(monkeypatch):
+    """A stalled /v1/responses stream must emit ``response.failed`` and stop."""
+
+    def _stalled():
+        yield "first"
+        time.sleep(30)  # simulate a model that stalled mid-generation
+
+    monkeypatch.setattr(responses_module, "config", ServingConfig(request_timeout=0.15))
+    monkeypatch.setattr(responses_module, "_sync_stream_generate", lambda **kw: _stalled())
+    sem = asyncio.Semaphore(1)
+    monkeypatch.setattr(responses_module, "inference_semaphore", sem)
+
+    async def _collect():
+        return [
+            chunk
+            async for chunk in responses_module._responses_stream_generator(
+                request=_responses_request(), prompt="x", max_output_tokens=5, temperature=0.0
+            )
+        ]
+
+    start = time.monotonic()
+    chunks = asyncio.run(_collect())
+    elapsed = time.monotonic() - start
+
+    assert elapsed < 5.0, f"responses stream did not abort on idle timeout (took {elapsed:.1f}s)"
+    assert any('"response.failed"' in c for c in chunks), f"no failure frame: {chunks}"
+    assert not sem.locked(), "the inference slot must be released after the stream abort"
+
+
+@pytest.mark.quick
+def test_responses_stream_steady_stream_is_never_cut_off(monkeypatch):
+    """A stream producing chunks faster than the idle window completes."""
+
+    def _steady():
+        yield from ["a", "b", "c"]
+
+    monkeypatch.setattr(responses_module, "config", ServingConfig(request_timeout=0.1))
+    monkeypatch.setattr(responses_module, "_sync_stream_generate", lambda **kw: _steady())
+    monkeypatch.setattr(responses_module, "inference_semaphore", None)
+
+    async def _collect():
+        return [
+            chunk
+            async for chunk in responses_module._responses_stream_generator(
+                request=_responses_request(), prompt="x", max_output_tokens=5, temperature=0.0
+            )
+        ]
+
+    chunks = asyncio.run(_collect())
+    deltas = [c for c in chunks if '"response.output_text.delta"' in c]
+    assert len(deltas) == 3, f"expected three deltas, got {len(deltas)}"
+    assert not any('"response.failed"' in c for c in chunks)
+
+
+@pytest.mark.quick
+def test_responses_stream_holds_the_inference_semaphore(monkeypatch):
+    """The cap must actually bind: with a 1-slot semaphore a second concurrent
+    stream cannot start generating until the first finishes."""
+
+    started: list[float] = []
+
+    def _slow():
+        started.append(time.monotonic())
+        yield "a"
+        time.sleep(0.3)
+        yield "b"
+
+    monkeypatch.setattr(responses_module, "config", ServingConfig(request_timeout=5.0))
+    monkeypatch.setattr(responses_module, "_sync_stream_generate", lambda **kw: _slow())
+    sem = asyncio.Semaphore(1)
+    monkeypatch.setattr(responses_module, "inference_semaphore", sem)
+
+    async def _one():
+        async for _ in responses_module._responses_stream_generator(
+            request=_responses_request(), prompt="x", max_output_tokens=5, temperature=0.0
+        ):
+            pass
+
+    async def _both():
+        await asyncio.gather(_one(), _one())
+
+    asyncio.run(_both())
+
+    assert len(started) == 2, "both streams must run, just not at the same time"
+    assert started[1] - started[0] >= 0.25, (
+        f"the semaphore did not serialise the streams (started {started[1] - started[0]:.2f}s apart)"
+    )
