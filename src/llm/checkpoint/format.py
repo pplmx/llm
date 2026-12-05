@@ -133,6 +133,14 @@ _CONFIG_COMPAT_FIELDS: tuple[str, ...] = (
     "lm_head_bias",
     "use_rope",
     "rope_theta",
+    # Position-encoding and embedding-scale flags. ``use_alibi`` selects a
+    # different PE entirely, and ``scale_embeddings`` multiplies the first
+    # layer's input by sqrt(hidden_size): flipping either changes the function
+    # the weights are part of while leaving every tensor shape identical, so a
+    # resume over a flip used to report ``{}`` mismatches and then train a
+    # different model from the resumed weights.
+    "use_alibi",
+    "scale_embeddings",
 )
 
 

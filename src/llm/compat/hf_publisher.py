@@ -219,6 +219,12 @@ def _build_hf_config(model: DecoderModel, architecture: str = "llama") -> dict[s
         "norm_first": norm_first,
         "use_rope": use_rope,
         "use_alibi": bool(getattr(model, "use_alibi", False)),
+        # Our own embedding convention, not HF's. Persist it explicitly so a
+        # model trained WITH the sqrt(hidden) scale reloads with it: the loader
+        # defaults an absent key to False (correct for an external HF
+        # checkpoint), which would otherwise silently drop the scale from our
+        # own model.
+        "scale_embeddings": bool(getattr(model, "scale_embeddings", True)),
         **sliding_meta,
         "qkv_bias": qkv_bias,
         "mlp_bias": mlp_bias,
@@ -293,7 +299,7 @@ def save_pretrained(model: DecoderModel, save_directory: str | Path) -> Path:
     save_file(contiguous, str(weights_path))
     logger.info(f"Wrote {len(contiguous)} tensors to {weights_path}")
 
-    # 2. Write config.json (Llama-style) LAST.
+    # 2. Write config.json (Llama-style) LAST of the load-critical pair.
     hf_config = _build_hf_config(model)
     config_path = save_directory / "config.json"
     with config_path.open("w", encoding="utf-8") as f:

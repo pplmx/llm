@@ -1194,3 +1194,259 @@ def test_a_real_qwen2_config_keeps_its_theta():
     config = transformers.Qwen2Config(rope_parameters={"rope_theta": 1_000_000.0, "rope_type": "default"})
 
     assert get_config_mapping(config.to_dict())["rope_theta"] == 1_000_000.0
+
+
+# --- the reference implementation is the oracle for an external checkpoint --
+#
+# Every roundtrip test compares our saver with our loader, so a convention that
+# both sides share — like the sqrt(hidden_size) embedding scale this project
+# applies and HF Llama/Mistral/Qwen do not — cancels out and stays invisible.
+# These tests load a checkpoint written by `transformers` and compare LOGITS
+# with the reference model, which is the only way to see it.
+
+
+def _tiny_llama_checkpoint(tmp_path, **overrides):
+    """Write a real ``LlamaForCausalLM`` to ``tmp_path`` and return both."""
+    transformers = pytest.importorskip("transformers", reason="transformers is the reference implementation")
+    torch.manual_seed(0)
+    settings = {
+        "vocab_size": 256,
+        "hidden_size": 64,
+        "intermediate_size": 128,
+        "num_hidden_layers": 2,
+        "num_attention_heads": 4,
+        "num_key_value_heads": 4,
+        "max_position_embeddings": 64,
+        "rms_norm_eps": 1e-6,
+        "tie_word_embeddings": False,
+    }
+    settings.update(overrides)
+    reference = transformers.LlamaForCausalLM(transformers.LlamaConfig(**settings)).eval()
+    reference.save_pretrained(tmp_path)
+    return reference
+
+
+def test_a_real_llama_checkpoint_matches_the_reference_logits(tmp_path):
+    """Loading an external Llama must reproduce its forward pass, not merely
+    its tensor shapes.
+
+    The failure this pins: our ``EmbeddingLayer`` multiplies token embeddings
+    by ``sqrt(hidden_size)`` (our own variance convention), while HF feeds
+    ``embed_tokens(ids)`` into layer 0 unscaled. The loaded weights matched by
+    shape, ``load_state_dict`` reported nothing missing, and the model
+    generated plausible-but-different tokens: measured ``max|Δ logit| 0.787``
+    with a different argmax on a 2-layer Llama at ``hidden_size=128``.
+    """
+    from llm.compat.hf_loader import from_pretrained
+
+    reference = _tiny_llama_checkpoint(tmp_path)
+    ours = from_pretrained(tmp_path, device="cpu", dtype=torch.float32).eval()
+
+    ids = torch.tensor([[1, 7, 42, 100]])
+    with torch.no_grad():
+        expected = reference(input_ids=ids).logits[0, -1]
+        actual = ours(ids)[0, -1]
+
+    assert torch.allclose(expected, actual, atol=1e-4), (
+        f"external Llama loaded as a different function: max|Δ|={(expected - actual).abs().max():.4f}"
+    )
+    assert expected.argmax().item() == actual.argmax().item()
+
+
+def test_an_external_checkpoint_loads_with_the_embedding_scale_off(tmp_path):
+    """The scale is our convention; an external config says nothing about it."""
+    from llm.compat.hf_loader import from_pretrained
+
+    _tiny_llama_checkpoint(tmp_path)
+    ours = from_pretrained(tmp_path, device="cpu", dtype=torch.float32)
+
+    assert ours.scale_embeddings is False
+    assert ours.embedding_layer.scale_embeddings is False
+
+
+def test_our_own_published_checkpoint_keeps_the_embedding_scale(tmp_path):
+    """The other direction: a model trained with the scale must reload with it.
+
+    The loader defaults an absent key to False (correct for an external
+    checkpoint), so the publisher has to state the convention explicitly or
+    our own models silently lose it.
+    """
+    from llm.compat.hf_loader import from_pretrained
+    from llm.compat.hf_publisher import save_pretrained
+    from llm.models.decoder import DecoderModel
+    from tests.support.models import decoder_model_kwargs
+
+    model = DecoderModel(
+        **decoder_model_kwargs(
+            vocab_size=64,
+            hidden_size=32,
+            num_layers=2,
+            num_heads=4,
+            intermediate_size=64,
+            max_seq_len=32,
+            device="cpu",
+            use_glu=True,
+        )
+    ).eval()
+    assert model.scale_embeddings is True
+
+    save_pretrained(model, tmp_path)
+    reloaded = from_pretrained(tmp_path, device="cpu", dtype=torch.float32).eval()
+
+    assert reloaded.scale_embeddings is True
+    ids = torch.tensor([[1, 5, 9]])
+    with torch.no_grad():
+        assert torch.allclose(model(ids), reloaded(ids), atol=1e-5)
+
+
+def test_the_embedding_scale_flag_is_model_defining():
+    """Flipping it changes the function; it is not a free knob."""
+    from llm.models.decoder import DecoderModel
+    from tests.support.models import decoder_model_kwargs
+
+    kwargs = decoder_model_kwargs(
+        vocab_size=64,
+        hidden_size=32,
+        num_layers=2,
+        num_heads=4,
+        intermediate_size=64,
+        max_seq_len=32,
+        device="cpu",
+        use_rope=True,
+    )
+    scaled = DecoderModel(**kwargs).eval()
+    unscaled = DecoderModel(**{**kwargs, "scale_embeddings": False}).eval()
+    unscaled.load_state_dict(scaled.state_dict())
+
+    ids = torch.tensor([[1, 2, 3]])
+    with torch.no_grad():
+        assert not torch.allclose(scaled(ids), unscaled(ids), atol=1e-6)
+
+
+# --- published keys must have a reader -------------------------------------
+#
+# The mechanical form of the ``use_alibi`` defect: ``save_pretrained`` emitted
+# ``use_alibi: true``, ``get_config_mapping`` never read it, and an ALiBi model
+# reloaded with ALiBi off, RoPE off and sinusoidal PE skipped — no positional
+# information at all, with every tensor matching by shape.
+
+#: ``config.json`` keys that legitimately have no counterpart in
+#: ``get_config_mapping``'s output, and why.
+_NOT_ARCHITECTURE_KEYS = {
+    "model_type": "consumed by detect_architecture",
+    "architectures": "consumed by detect_architecture",
+    "torch_dtype": "selects the load dtype before the mapping runs",
+}
+
+
+def test_every_published_config_key_is_read_back():
+    from llm.compat.hf_publisher import _build_hf_config
+    from llm.models.decoder import DecoderModel
+    from tests.support.models import decoder_model_kwargs
+
+    model = DecoderModel(
+        **decoder_model_kwargs(
+            vocab_size=64,
+            hidden_size=32,
+            num_layers=2,
+            num_heads=4,
+            intermediate_size=64,
+            max_seq_len=32,
+            device="cpu",
+            use_glu=True,
+        )
+    )
+    published = _build_hf_config(model)
+    mapping = get_config_mapping(published)
+
+    # get_config_mapping speaks our vocabulary; the HF-facing names it renames
+    # are listed here so a rename cannot hide behind "it's read under another
+    # name" unless it really is.
+    renamed = {
+        "rms_norm_eps": "rms_norm_eps",
+        "max_position_embeddings": "max_seq_len",
+        "num_hidden_layers": "num_layers",
+        "num_attention_heads": "num_heads",
+        "num_key_value_heads": "num_kv_heads",
+        "hidden_act": "mlp_activation",
+        "sliding_window": "window_size",
+    }
+    unread = []
+    for key, value in published.items():
+        if key in _NOT_ARCHITECTURE_KEYS:
+            continue
+        our_name = renamed.get(key, key)
+        if our_name not in mapping:
+            unread.append(key)
+        elif key in ("use_alibi", "use_rope", "use_glu", "pos_encoding_learned", "scale_embeddings"):
+            # A flag that is "read" but always overridden by a default is just
+            # as silent as one that is missing: assert the value survives.
+            assert mapping[our_name] == value, f"{key} was read but not honoured ({mapping[our_name]!r} != {value!r})"
+
+    assert not unread, f"published keys with no reader in get_config_mapping: {sorted(unread)}"
+
+
+def test_the_alibi_flag_survives_a_roundtrip_with_identical_logits(tmp_path):
+    """ALiBi's published-but-unread key: the model reloaded without a PE."""
+    from llm.compat.hf_loader import from_pretrained
+    from llm.compat.hf_publisher import save_pretrained
+    from llm.models.decoder import DecoderModel
+
+    torch.manual_seed(0)
+    model = DecoderModel(
+        vocab_size=64,
+        hidden_size=32,
+        num_layers=2,
+        num_heads=4,
+        max_seq_len=32,
+        use_alibi=True,
+        device="cpu",
+        dtype=torch.float32,
+    ).eval()
+    ids = torch.tensor([[1, 5, 9, 17, 33]])
+    with torch.no_grad():
+        expected = model(ids)
+
+    save_pretrained(model, tmp_path)
+    reloaded = from_pretrained(tmp_path, device="cpu", dtype=torch.float32).eval()
+
+    assert reloaded.use_alibi is True
+    assert reloaded.alibi is not None
+    with torch.no_grad():
+        actual = reloaded(ids)
+    assert torch.allclose(expected, actual, atol=1e-5), (
+        f"ALiBi model reloaded as a different function: max|Δ|={(expected - actual).abs().max():.4f}"
+    )
+
+
+def test_a_resume_over_a_flipped_position_encoding_is_refused():
+    """The checkpoint sidecar must treat the PE / embedding-scale flags as
+    architecture-defining.
+
+    ``use_alibi`` selects a different position encoding entirely and
+    ``scale_embeddings`` multiplies the first layer's input by
+    ``sqrt(hidden_size)``. Flipping either changes the function the weights
+    belong to while leaving every tensor shape identical, so the state-dict
+    load succeeds either way — the sidecar comparison is the only thing that
+    can refuse it.
+    """
+    from llm.checkpoint.format import _model_config_mismatches
+    from llm.models.config import ModelConfig
+
+    base = ModelConfig(vocab_size=64, hidden_size=32, num_layers=2, num_heads=4).model_dump()
+
+    for field, flipped in (("use_alibi", True), ("scale_embeddings", False)):
+        assert field in base, f"{field} never reaches the sidecar, so a resume cannot detect it"
+        mismatches = _model_config_mismatches(base, {**base, field: flipped})
+        assert field in mismatches, f"a resume over a flipped {field} was not refused"
+
+
+def test_the_flags_survive_a_config_roundtrip_through_the_factory():
+    """ModelConfig -> decoder kwargs -> DecoderModel must carry both flags."""
+    from llm.models.config import ModelConfig
+    from llm.runtime.model_factory import decoder_kwargs_from_config
+
+    config = ModelConfig(vocab_size=64, hidden_size=32, num_layers=2, num_heads=4, scale_embeddings=False)
+    kwargs = decoder_kwargs_from_config(config)
+
+    assert kwargs["scale_embeddings"] is False

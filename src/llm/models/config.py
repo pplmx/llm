@@ -83,6 +83,14 @@ class ModelConfig(BaseModel):
 
     use_alibi: bool = False  # ALiBi linear-bias PE (BLOOM-style, mha backend only)
 
+    # Multiply token embeddings by sqrt(hidden_size) before the position
+    # encoding. This is this project's own variance convention; HF
+    # Llama/Mistral/Qwen feed embeddings into block 0 unscaled. Model-defining,
+    # so it persists into the checkpoint sidecar and is compared on resume —
+    # flipping it changes the first layer's input scale while every tensor
+    # shape stays identical.
+    scale_embeddings: bool = True
+
     # Optional sparse / streaming attention scheme (ROADMAP 15.1/15.2).
     # ``kind`` selects one of the dispatched builders (block_sparse / streaming /
     # longformer / bigbird); remaining keys are that builder's params. When set a

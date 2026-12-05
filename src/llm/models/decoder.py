@@ -87,6 +87,7 @@ class DecoderModel(nn.Module):
         rope_theta: float = 10000.0,
         use_alibi: bool = False,  # ALiBi linear-bias PE (BLOOM-style, mha backend)
         attn_sparse: dict | None = None,  # sparse/streaming scheme config (dict or None)
+        scale_embeddings: bool = True,  # sqrt(hidden) embedding scale (our convention; HF checkpoints are unscaled)
     ):
         """
         Initializes the DecoderModel.
@@ -131,6 +132,10 @@ class DecoderModel(nn.Module):
         self.use_rope = use_rope
         self.rope_theta = rope_theta
         self.use_alibi = use_alibi
+        # Model-defining: the sqrt(hidden)-scaled embedding convention is ours,
+        # not HF's. Persisted so a checkpoint trained with or without it reloads
+        # with the same first-layer input scale.
+        self.scale_embeddings = bool(scale_embeddings)
         # Sliding-window attention size is model-defining (Mistral uses a
         # 4096-token window): store it so hf_publisher persists it and the
         # loader honors an external checkpoint's ``sliding_window`` instead of
@@ -158,6 +163,7 @@ class DecoderModel(nn.Module):
             dropout_p=embedding_dropout_p,
             padding_idx=padding_idx,
             use_rope=use_rope,
+            scale_embeddings=scale_embeddings,
             **factory_kwargs,
         )
 

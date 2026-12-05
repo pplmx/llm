@@ -638,6 +638,22 @@ def get_config_mapping(hf_config: dict[str, Any]) -> dict[str, Any]:
         # persists the explicit flag, keeping save->load self-consistent
         # (core.rope had zero callers before this wiring).
         "use_rope": hf_config.get("use_rope", True),
+        # ALiBi linear-bias PE (BLOOM-style). Our own publisher persists
+        # ``use_alibi``; without reading it back here, an ALiBi model reloaded
+        # with ALiBi off, RoPE off and sinusoidal PE skipped — i.e. no
+        # positional information at all — while every tensor still matched by
+        # shape. External Llama/Mistral/Qwen configs carry no such key and
+        # default to False.
+        "use_alibi": hf_config.get("use_alibi", False),
+        # The sqrt(hidden_size) embedding scale is THIS project's convention;
+        # HF Llama/Mistral/Qwen feed ``embed_tokens(ids)`` into block 0
+        # unscaled. Reading our own persisted flag keeps save->load
+        # self-consistent, while an external checkpoint (no such key) loads
+        # with the scale off — otherwise the residual stream entered layer 0
+        # multiplied by sqrt(hidden_size) with no shape error: measured
+        # max|logit| 0.787 and a different argmax from the reference on a
+        # 2-layer Llama.
+        "scale_embeddings": hf_config.get("scale_embeddings", False),
         # Bias flags: real Llama/Mistral checkpoints are bias-free (no
         # qkv/mlp/lm_head biases — ``attention_bias=False``). An external
         # checkpoint therefore defaults to bias-free; our own publisher

@@ -14,6 +14,14 @@ class EmbeddingLayer(nn.Module):
     The layer first embeds input token IDs into dense vectors, then scales these
     embeddings by the square root of the hidden size, and finally adds
     positional encodings.
+
+    The ``sqrt(hidden_size)`` scale is **this project's own convention**, not
+    the Transformer-in-the-wild one: HF Llama/Mistral/Qwen feed
+    ``embed_tokens(ids)`` straight into layer 0. It is therefore a
+    model-defining flag (``scale_embeddings``) rather than a fixed behaviour —
+    a checkpoint trained against the unscaled convention must load with it
+    turned off, or the residual stream enters block 0 multiplied by
+    ``sqrt(hidden_size)`` while every tensor still matches by shape.
     """
 
     def __init__(
@@ -25,6 +33,7 @@ class EmbeddingLayer(nn.Module):
         dropout_p: float = 0.1,
         padding_idx: int | None = None,
         use_rope: bool = False,
+        scale_embeddings: bool = True,
         device: torch.device | str | None = None,
         dtype: torch.dtype | None = None,
     ):
@@ -46,6 +55,10 @@ class EmbeddingLayer(nn.Module):
                 position comes from RoPE inside attention (real Llama/Mistral). The
                 ``positional_encoding`` module is still constructed (learned=False) so
                 attribute reads by hf_publisher keep working, but its output is skipped.
+            scale_embeddings (bool, default=True): Multiply the token embeddings by
+                ``sqrt(hidden_size)`` before the position encoding. Defaults to this
+                project's historical convention; set False when the weights were
+                trained against the unscaled (HF Llama/Mistral/Qwen) convention.
             device (torch.device | str | None, default=None): Target device for the layers.
             dtype (torch.dtype | None, default=None): Target data type for the layers.
         """
@@ -55,6 +68,7 @@ class EmbeddingLayer(nn.Module):
         self.hidden_size = hidden_size
         self.padding_idx = padding_idx
         self.use_rope = use_rope
+        self.scale_embeddings = scale_embeddings
 
         self.token_embeddings = nn.Embedding(
             num_embeddings=vocab_size, embedding_dim=hidden_size, padding_idx=padding_idx, **factory_kwargs
@@ -90,7 +104,7 @@ class EmbeddingLayer(nn.Module):
                           of shape (batch_size, seq_len, hidden_size).
         """
         token_embs = self.token_embeddings(input_ids)
-        scaled_embs = token_embs * math.sqrt(self.hidden_size)
+        scaled_embs = token_embs * math.sqrt(self.hidden_size) if self.scale_embeddings else token_embs
         if self.use_rope:
             # RoPE models inject position inside attention; adding the
             # sinusoidal/learned positional encoding here would double-count

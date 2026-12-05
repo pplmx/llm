@@ -187,6 +187,12 @@ def _load_from_local(
         use_rope=our_config.get("use_rope", True),
         rope_theta=our_config.get("rope_theta", 10000.0),
         use_alibi=our_config.get("use_alibi", False),
+        # The sqrt(hidden_size) embedding scale is this project's convention;
+        # external HF checkpoints are unscaled. Without this flag the loaded
+        # weights ran through a scaled embedding path and produced a different
+        # function with identical shapes (measured max|logit| 0.787 vs the
+        # transformers reference on a 2-layer Llama, different argmax).
+        scale_embeddings=our_config.get("scale_embeddings", False),
         # Sliding-window attention (Mistral) — threaded from the config's
         # ``sliding_window``; absent/None runs full-context.
         window_size=our_config.get("window_size"),
