@@ -338,7 +338,9 @@ def test_config_less_glu_checkpoint_preserved():
     ).eval()
     sd = src.state_dict()
     assert any("gate_proj" in k for k in sd), "precondition: model must be GLU"
-    model = _build_decoder(serving_config=ServingConfig(), model_config=None, state_dict=sd)
+    # The scheme is not recoverable from the weights, so it must be stated;
+    # this model was built with use_rope=True.
+    model = _build_decoder(serving_config=ServingConfig(use_rope=True), model_config=None, state_dict=sd)
     after = model.state_dict()
     # The whole checkpoint must be preserved (same keys, bit-identical values).
     mism = [k for k in sd if k not in after or not torch.equal(after[k], sd[k])]
@@ -367,7 +369,11 @@ def test_config_less_mismatched_architecture_raises():
     # ServingConfig hidden=128 does not match the checkpoint's 64 -> shape
     # mismatch / uncovered params: must raise, not warning-only.
     with pytest.raises((ValueError, RuntimeError)):
-        _build_decoder(serving_config=ServingConfig(hidden_size=128), model_config=None, state_dict=src.state_dict())
+        _build_decoder(
+            serving_config=ServingConfig(hidden_size=128, use_rope=False),
+            model_config=None,
+            state_dict=src.state_dict(),
+        )
 
 
 def test_infer_legacy_architecture_recovers_glu_rmsnorm():
@@ -480,3 +486,107 @@ class TestTheDummyPathForwardsEveryArchitectureKnob:
             f"builder forwards: {sorted(missing_from_dummy)}. A config setting them can boot the "
             "real path but fails on the demo path."
         )
+
+
+# --- the positional scheme must not be guessed -----------------------------
+#
+# RoPE and ALiBi add no state-dict keys — they change how positions are
+# COMPUTED, not what is stored. A config-less checkpoint therefore used to be
+# built with the default (no RoPE) and rely on a "missing keys" guard that has
+# nothing to catch when nothing is missing: measured, a RoPE checkpoint served
+# with use_rope defaulted off produced logits 10.8% away from the trained model,
+# with no error and no warning, while the same weights WITH a model_config
+# sidecar matched exactly.
+
+
+def test_a_config_less_checkpoint_without_a_stated_scheme_is_refused():
+    """Guessing the scheme silently changes the model, so refuse instead."""
+    from llm.models.decoder import DecoderModel
+    from llm.serving.loader import _build_decoder
+
+    torch.manual_seed(0)
+    src = DecoderModel(
+        vocab_size=32,
+        hidden_size=16,
+        num_layers=1,
+        num_heads=2,
+        intermediate_size=32,
+        max_seq_len=16,
+        use_rope=True,
+    ).eval()
+
+    with pytest.raises(ValueError, match="positional encoding cannot be recovered"):
+        _build_decoder(serving_config=ServingConfig(), model_config=None, state_dict=src.state_dict())
+
+
+def test_stating_rope_serves_the_trained_function():
+    """With the scheme stated, the config-less path must reproduce the model."""
+    from llm.models.decoder import DecoderModel
+    from llm.serving.loader import _build_decoder
+
+    torch.manual_seed(0)
+    src = DecoderModel(
+        vocab_size=32,
+        hidden_size=16,
+        num_layers=1,
+        num_heads=2,
+        intermediate_size=32,
+        max_seq_len=16,
+        use_rope=True,
+        rope_theta=500000.0,
+    ).eval()
+    sd = src.state_dict()
+
+    rebuilt = _build_decoder(
+        serving_config=ServingConfig(
+            use_rope=True, rope_theta=500000.0, hidden_size=16, num_heads=2, num_layers=1, max_seq_len=16
+        ),
+        model_config=None,
+        state_dict=sd,
+    ).eval()
+
+    ids = torch.tensor([[1, 2, 3]])
+    with torch.no_grad():
+        assert torch.allclose(src(ids), rebuilt(ids), atol=1e-6)
+
+
+def test_declaring_both_position_schemes_is_refused():
+    with pytest.raises(ValueError, match="mutually exclusive"):
+        ServingConfig(use_rope=True, use_alibi=True)
+
+
+def test_rope_theta_without_use_rope_is_refused():
+    """A dangling rope_theta would look configured and do nothing."""
+    with pytest.raises(ValueError, match="rope_theta is set but use_rope is not True"):
+        ServingConfig(rope_theta=10000.0)
+
+
+def test_a_checkpoint_with_a_config_sidecar_ignores_the_positional_fields():
+    """The sidecar is authoritative; the operator fields exist only for its absence."""
+    from llm.serving.loader import _build_decoder
+
+    torch.manual_seed(0)
+    from llm.models.decoder import DecoderModel
+
+    src = DecoderModel(
+        vocab_size=32,
+        hidden_size=16,
+        num_layers=1,
+        num_heads=2,
+        intermediate_size=32,
+        max_seq_len=16,
+        use_rope=False,
+    ).eval()
+    sidecar = {
+        "vocab_size": 32,
+        "hidden_size": 16,
+        "num_layers": 1,
+        "num_heads": 2,
+        "intermediate_size": 32,
+        "max_seq_len": 16,
+        "use_rope": False,
+    }
+
+    rebuilt = _build_decoder(serving_config=ServingConfig(), model_config=sidecar, state_dict=src.state_dict())
+
+    assert rebuilt.use_rope is False

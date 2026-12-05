@@ -167,13 +167,27 @@ def decompose_model(model: nn.Module, config: LowRankConfig) -> dict:
 
 
 def compute_compression(model: nn.Module) -> float:
-    """Overall (original weights) / (stored low-rank factors) across layers."""
+    """Overall (original weights) / (stored weights) across every Linear layer.
+
+    The ratio describes the WHOLE model, not only the layers that were
+    factorized: an untouched ``nn.Linear`` keeps its full weight matrix, so it
+    counts in both numerator and denominator at its original size. Counting only
+    ``LowRankLinear`` made ``--target-modules`` report a ratio for the selected
+    subset while the CLI printed it as the model's — measured with ``rank=4`` on
+    ``qkv_proj`` only, the CLI said ``24.000x`` while the saved artifact was
+    0.802x its source, and the true model ratio was 1.284x (18.7x inflated).
+    """
     orig = 0
     stored = 0
     for module in model.modules():
         if isinstance(module, LowRankLinear):
             orig += module.out_features * module.in_features
             stored += module.out_features * module.rank + module.rank * module.in_features
+        elif isinstance(module, nn.Linear):
+            # Not factorized: stored exactly as it was.
+            size = module.out_features * module.in_features
+            orig += size
+            stored += size
     if stored == 0:
-        return 0.0  # no low-rank layers
+        return 0.0  # no Linear layers at all
     return orig / stored

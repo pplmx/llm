@@ -284,3 +284,45 @@ class TestPrunedForwardAppliesTheMask:
         assert not torch.allclose(actual, dense, atol=1e-6), (
             "the pruned forward matches the dense layer; the mask had no effect"
         )
+
+
+# --- the reported sparsity must describe the MODEL, not the subset ---------
+#
+# `compute_sparsity` iterated only over `PrunedLinear`, so `--target-modules`
+# reported the sparsity of the selected layers while the CLI printed it as the
+# model's. The existing targeted-mode test asserts only WHICH modules were
+# replaced; every test that checks the number runs with target_modules=None,
+# where the subset and the whole model coincide.
+
+
+def test_sparsity_counts_untouched_layers_in_the_denominator():
+    """Pruning a subset must report the whole-model fraction."""
+    from llm.quantization.prune import PrunedLinear, PruningConfig, compute_sparsity, prune_model
+
+    model = TwoLinearMLP(hidden=16)
+    prune_model(model, PruningConfig(ratio=0.5, target_modules=["fc1"]))
+
+    # fc1 is half zeroed, fc2 is untouched, so the model is a quarter sparse —
+    # not the 50% the subset-only computation reported.
+    assert compute_sparsity(model) == pytest.approx(0.25, abs=1e-6)
+
+    total = sum(m.weight.numel() for m in model.modules() if isinstance(m, (nn.Linear, PrunedLinear)))
+    zeros = sum((m.weight_mask == 0).sum().item() for m in model.modules() if isinstance(m, PrunedLinear))
+    assert compute_sparsity(model) == pytest.approx(zeros / total)
+
+
+def test_sparsity_is_zero_for_an_unpruned_model():
+    from llm.quantization.prune import compute_sparsity
+
+    assert compute_sparsity(TwoLinearMLP(hidden=16)) == 0.0
+
+
+def test_pruning_every_layer_still_reports_the_requested_ratio():
+    """Control: with target_modules=None the two scopes coincide."""
+    from llm.quantization.prune import PruningConfig, compute_sparsity, prune_model
+
+    model = TwoLinearMLP(hidden=16)
+
+    prune_model(model, PruningConfig(ratio=0.5))
+
+    assert compute_sparsity(model) == pytest.approx(0.5, abs=1e-6)

@@ -101,9 +101,19 @@ class Fp8QuantizedLinear(nn.Module):
         else:
             scale = x.abs().max().clamp(min=1e-8) / FP8_MAX[self.dtype_name]
         x_scaled = x / scale
-        # ``.to(fp8)`` saturates at the format max (448 / 57344) and rounds
-        # to nearest-even — the tensor-core cast semantics.
-        return x_scaled.to(fp8_dtype).to(x.dtype) * scale
+        # Clamp before the cast. ``.to(fp8)`` rounds to nearest-even, but it
+        # SATURATES only where the format has no infinity: E4M3FN does, and
+        # tops out at 448; E5M2 is IEEE and has inf, so anything past ~1.08x
+        # the format max becomes inf. A STATIC ``activation_scale`` captures the
+        # max over a small calibration sample by construction, so any inference
+        # input above it overflows — the normal case, not an edge case.
+        # Measured on a 64-wide tensor calibrated at absmax 3.10 and evaluated at
+        # 4.66: e4m3 stayed finite, e5m2 produced 8099 inf and 93 NaN of 131072
+        # while the fp32 reference had max|.| 2.693 — i.e. the artifact was
+        # destroyed, not the model. The sibling INT8 quantizer clamps explicitly
+        # (``ptq.py``) for the same reason.
+        fmax = FP8_MAX[self.dtype_name]
+        return x_scaled.clamp(-fmax, fmax).to(fp8_dtype).to(x.dtype) * scale
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         # resolve the output dtype from the INPUT (the graph's

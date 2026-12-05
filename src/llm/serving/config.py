@@ -121,6 +121,41 @@ class ServingConfig(BaseSettings):
             "after loading the checkpoint. Must be a key in PEFT_REGISTRY."
         ),
     )
+
+    # --- positional encoding for CONFIG-LESS checkpoints ------------------
+    #
+    # A legacy v0.0.5 single-file checkpoint carries no ``model_config``
+    # sidecar, so the architecture has to be recovered from the state-dict key
+    # pattern (``infer_legacy_architecture``). Most flags are decidable that
+    # way; the positional scheme is NOT, because RoPE and ALiBi add no keys —
+    # they change how attention computes positions, not what is stored. The
+    # loader used to fall back to the defaults and rely on a "residual-miss"
+    # check that cannot fire when nothing is missing: measured, a RoPE
+    # checkpoint served with ``use_rope`` defaulted off produced logits 10.8%
+    # away from the trained model, with no error and no warning.
+    #
+    # These fields let the operator state the scheme instead. When a
+    # config-less checkpoint is loaded and the operator has stated nothing,
+    # the loader refuses rather than guessing.
+    use_rope: bool | None = Field(
+        default=None,
+        description=(
+            "Position scheme for a checkpoint that carries no model_config sidecar: "
+            "True for RoPE, False for additive positions. Leave None to have the loader "
+            "refuse a config-less checkpoint rather than assume."
+        ),
+    )
+    rope_theta: float | None = Field(
+        default=None,
+        gt=0.0,
+        description="RoPE base frequency, used only when use_rope is True for a config-less checkpoint.",
+    )
+    use_alibi: bool | None = Field(
+        default=None,
+        description=(
+            "ALiBi linear-bias position encoding, for a config-less checkpoint. Mutually exclusive with use_rope."
+        ),
+    )
     peft_kwargs: dict[str, Any] = Field(
         default_factory=dict,
         description=(
@@ -237,6 +272,25 @@ class ServingConfig(BaseSettings):
         except ValueError as exc:
             raise ValueError(f"Unknown PEFT method {value!r}. Registered methods: {PEFT_REGISTRY.names()}.") from exc
         return value
+
+    @model_validator(mode="after")
+    def _validate_positional_scheme(self) -> ServingConfig:
+        """Reject contradictory or dangling positional-encoding settings.
+
+        ``use_rope`` / ``use_alibi`` exist for config-less checkpoints, where
+        the scheme cannot be recovered from the weights. Declaring both is a
+        contradiction, and a ``rope_theta`` without ``use_rope`` would silently
+        do nothing — the same "looks configured, changes nothing" trap the
+        training config already guards against.
+        """
+        if self.use_rope and self.use_alibi:
+            raise ValueError("use_rope and use_alibi are mutually exclusive position encodings; set only one.")
+        if self.rope_theta is not None and not self.use_rope:
+            raise ValueError(
+                "rope_theta is set but use_rope is not True, so it has no effect. "
+                "Set use_rope=True, or drop rope_theta."
+            )
+        return self
 
     @model_validator(mode="after")
     def _validate_peft_field_consistency(self) -> ServingConfig:

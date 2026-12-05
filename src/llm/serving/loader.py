@@ -187,11 +187,29 @@ def _build_decoder(
         vocab_size = infer_vocab_size(state_dict)
         num_layers = infer_num_layers(state_dict) or serving_config.num_layers
         arch = infer_legacy_architecture(state_dict)
+        # The positional scheme is NOT recoverable from the weights: RoPE and
+        # ALiBi add no keys, they change how positions are computed. Falling
+        # back to the defaults served a RoPE model as a non-RoPE one — measured
+        # logits 10.8% away from the trained model, with no error and no
+        # warning, because the "missing keys" guard below has nothing to catch
+        # when nothing is missing. Refuse and let the operator state it.
+        if serving_config.use_rope is None and serving_config.use_alibi is None:
+            raise ValueError(
+                "Checkpoint has no model_config sidecar, so its positional encoding cannot be "
+                "recovered from the weights (RoPE and ALiBi store no tensors). Serving it with a "
+                "guessed scheme silently changes the model. State it explicitly: set "
+                "use_rope=true (and rope_theta) or use_alibi=true in the ServingConfig / "
+                "LLM_SERVING_USE_ROPE / LLM_SERVING_USE_ALIBI, or save the checkpoint with a "
+                "model_config sidecar."
+            )
+        if serving_config.use_rope and serving_config.use_alibi:
+            raise ValueError("use_rope and use_alibi are mutually exclusive position encodings; set only one.")
         logger.warning(
             "Checkpoint has no model_config; using ServingConfig architecture with inferred "
-            "vocab_size=%s and inferred flags %s",
+            "vocab_size=%s and inferred flags %s (positional scheme from ServingConfig: %s)",
             vocab_size,
             {k: v for k, v in arch.items() if k != "intermediate_size"},
+            "alibi" if serving_config.use_alibi else f"rope(theta={serving_config.rope_theta or 10000.0})",
         )
         model = ModelFactory.build(
             "decoder",
@@ -212,6 +230,10 @@ def _build_decoder(
             mlp_bias=arch.get("mlp_bias", True),
             lm_head_bias=arch.get("lm_head_bias", True),
             pos_encoding_learned=arch.get("pos_encoding_learned", False),
+            # The operator-stated positional scheme (see the refusal above).
+            use_rope=bool(serving_config.use_rope),
+            rope_theta=serving_config.rope_theta if serving_config.rope_theta is not None else 10000.0,
+            use_alibi=bool(serving_config.use_alibi),
             embedding_dropout_p=0.0,
             attn_dropout_p=0.0,
             mlp_dropout_p=0.0,

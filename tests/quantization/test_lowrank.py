@@ -276,3 +276,40 @@ class TestEckartYoungOptimality:
 
         for lower, higher in itertools.pairwise(errors):
             assert higher <= lower + 1e-6, f"error grew with rank: {errors}"
+
+
+# --- the reported ratio must describe the MODEL, not the subset ------------
+#
+# `compute_compression` iterated only over `LowRankLinear`, so `--target-modules`
+# reported a ratio for the selected layers while the CLI printed it as the
+# model's. Measured with rank=4 on qkv_proj only: the CLI said 24.000x while the
+# saved artifact was 0.802x its source and the true model ratio was 1.284x.
+
+
+def test_compression_counts_untouched_layers_in_the_denominator():
+    """Factorizing a subset must report the whole-model ratio."""
+    from llm.quantization.lowrank import LowRankConfig, LowRankLinear, compute_compression, decompose_model
+
+    model = TwoLinearMLP(hidden=16)
+    decompose_model(model, LowRankConfig(rank=2, target_modules=["fc1"]))
+
+    # ``LowRankLinear`` stores U/V factors rather than a ``weight``, so the
+    # original size is out_features*in_features, as the implementation counts it.
+    total_orig = sum(m.out_features * m.in_features for m in model.modules() if isinstance(m, LowRankLinear)) + sum(
+        m.weight.numel() for m in model.modules() if isinstance(m, nn.Linear)
+    )
+    stored = sum(
+        m.out_features * m.rank + m.rank * m.in_features for m in model.modules() if isinstance(m, LowRankLinear)
+    )
+    stored += sum(m.weight.numel() for m in model.modules() if isinstance(m, nn.Linear))
+
+    assert compute_compression(model) == pytest.approx(total_orig / stored), (
+        "the ratio ignored the layers that were left dense"
+    )
+
+
+def test_compression_is_one_for_an_unmodified_model():
+    """No factorized layer means no compression, not a division by zero."""
+    from llm.quantization.lowrank import compute_compression
+
+    assert compute_compression(TwoLinearMLP(hidden=16)) == pytest.approx(1.0)

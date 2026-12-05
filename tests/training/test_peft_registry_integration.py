@@ -408,3 +408,65 @@ def test_peft_kwargs_empty_dict_is_valid(synthetic_dm) -> None:
     from llm.core.ia3 import IA3Linear
 
     assert any(isinstance(m, IA3Linear) for m in model.modules())
+
+
+def test_qat_is_applied_alongside_peft_rather_than_swallowed(synthetic_dm) -> None:
+    """QAT and PEFT are orthogonal capabilities; both must take effect.
+
+    ``build_model`` returned right after ``apply_peft`` whenever ``peft_method``
+    was set, so the ``use_qat`` block below it was unreachable. Measured:
+    ``use_qat=True`` alone wrapped 9 linears in ``FakeQuantLinear``, while
+    ``use_qat=True, peft_method='lora'`` wrapped 0 — no error, no warning. The
+    run then trained WITHOUT QAT while reporting it, which is precisely the
+    train-on-one-distribution / deploy-on-another failure QAT exists to prevent.
+
+    This differs from ``test_build_model_new_path_overrides_legacy_flags``:
+    there the two settings are alternatives (two PEFT methods, the new path
+    wins). QAT is not an alternative to PEFT — a LoRA run of a model destined
+    for 8-bit deployment is the combination QAT is for.
+    """
+    from llm.core.lora import LoRALinear
+    from llm.quantization.fake_quant import FakeQuantLinear
+
+    model_cfg = _tiny_model_config()
+    train_cfg = _tiny_training_config(peft_method="lora", use_qat=True)
+
+    task = _build_lm_task(model_cfg, train_cfg, synthetic_dm)
+    model = task.build_model()
+
+    assert any(isinstance(m, FakeQuantLinear) for m in model.modules()), (
+        "use_qat was silently dropped because peft_method was set"
+    )
+    assert any(isinstance(m, LoRALinear) for m in model.modules()), "the PEFT method was not applied"
+
+
+def test_qat_alone_still_applies_without_peft(synthetic_dm) -> None:
+    """The legacy path must keep working: this is the control for the test above."""
+    from llm.quantization.fake_quant import FakeQuantLinear
+
+    model_cfg = _tiny_model_config()
+    train_cfg = _tiny_training_config(use_qat=True)
+
+    model = _build_lm_task(model_cfg, train_cfg, synthetic_dm).build_model()
+
+    assert any(isinstance(m, FakeQuantLinear) for m in model.modules())
+
+
+def test_both_paths_wrap_the_same_number_of_layers(synthetic_dm) -> None:
+    """The registry path must not quantize a different set than the legacy path."""
+    from llm.quantization.fake_quant import FakeQuantLinear
+
+    model_cfg = _tiny_model_config()
+
+    legacy = _build_lm_task(model_cfg, _tiny_training_config(use_qat=True), synthetic_dm).build_model()
+    with_peft = _build_lm_task(
+        model_cfg, _tiny_training_config(peft_method="lora", use_qat=True), synthetic_dm
+    ).build_model()
+
+    legacy_count = sum(1 for m in legacy.modules() if isinstance(m, FakeQuantLinear))
+    peft_count = sum(1 for m in with_peft.modules() if isinstance(m, FakeQuantLinear))
+
+    assert legacy_count > 0, "the control found no fake-quant layers at all"
+    assert peft_count == legacy_count, (
+        f"the registry path quantized {peft_count} layers but the legacy path quantized {legacy_count}"
+    )

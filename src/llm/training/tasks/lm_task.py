@@ -1,5 +1,8 @@
 import logging
-from typing import override
+from typing import TYPE_CHECKING, override
+
+if TYPE_CHECKING:
+    from llm.training.core.config import TrainingConfig
 
 import torch
 import torch.nn as nn
@@ -42,6 +45,18 @@ class LanguageModelingTask(TrainingTask):
         if peft_method is not None:
             kwargs = dict(t_cfg.peft_kwargs or {})
             apply_peft(model, peft_method, **kwargs)
+            # QAT is INDEPENDENT of PEFT, not an alternative to it: a
+            # LoRA run of a model destined for 8-bit deployment is exactly the
+            # combination QAT exists for. Returning here used to swallow
+            # ``use_qat`` entirely — measured, ``use_qat=True`` alone wrapped 9
+            # linears in ``FakeQuantLinear`` while ``use_qat=True,
+            # peft_method='lora'`` wrapped 0, with no error and no warning. The
+            # task then trained without QAT while reporting it, which is the
+            # train-on-one-distribution / deploy-on-another failure QAT is meant
+            # to prevent. It is applied AFTER the PEFT wrap so the quantizer
+            # sits outside the adapter, matching how the merged adapter is what
+            # gets quantized at deploy time.
+            self._apply_qat_if_enabled(model, t_cfg)
             return model
         # Legacy per-method flag path (T3 #40-#42, T2 PEFT #18-#20).
         # Each ``use_*`` flag stays opt-in; defaults preserve current
@@ -121,6 +136,17 @@ class LanguageModelingTask(TrainingTask):
         # training adapts the full-precision weights to the deployment
         # quantization grid — improving post-quant accuracy vs PTQ, which is
         # unchanged.
+        self._apply_qat_if_enabled(model, t_cfg)
+        return model
+
+    @staticmethod
+    def _apply_qat_if_enabled(model: nn.Module, t_cfg: TrainingConfig) -> None:
+        """Wrap matching linears in ``FakeQuantLinear`` when ``use_qat`` is set.
+
+        Shared by the registry path (``peft_method``) and the legacy flag path so
+        the two cannot drift: QAT used to be applied only on the legacy path,
+        making it unreachable whenever a PEFT method was configured.
+        """
         if getattr(t_cfg, "use_qat", False):
             apply_fake_quant(
                 model,
@@ -128,7 +154,6 @@ class LanguageModelingTask(TrainingTask):
                 quant_activation=t_cfg.qat_quant_activation,
                 target_modules=t_cfg.qat_target_modules,
             )
-        return model
 
     @override
     def build_callbacks(self) -> list:

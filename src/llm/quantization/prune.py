@@ -176,7 +176,16 @@ def prune_model(model: nn.Module, config: PruningConfig) -> float:
 
 
 def compute_sparsity(model: nn.Module) -> float:
-    """Overall fraction of pruned (zeroed) weight entries across all Linear layers."""
+    """Overall fraction of zeroed weight entries across every Linear in the model.
+
+    The denominator spans the WHOLE model, not just the layers pruning touched.
+    Iterating over ``PrunedLinear`` alone made ``--target-modules`` report the
+    sparsity of the selected subset while the CLI printed it as the model's:
+    measured on a 2-layer model, pruning only ``qkv_proj`` at ratio 0.5 reported
+    ``50.00%`` when the model was ``11.54%`` sparse (4.3x inflated). A pruned
+    module's mask says how much of it is zero, so a still-dense ``nn.Linear``
+    contributes its full size with no zeros.
+    """
     total = 0
     zeros = 0
     for module in model.modules():
@@ -185,6 +194,9 @@ def compute_sparsity(model: nn.Module) -> float:
             m = module.weight_mask
             total += w.numel()
             zeros += w.numel() - m.count_nonzero().item()
+        elif isinstance(module, nn.Linear):
+            # An untouched dense layer counts in full and contributes no zeros.
+            total += module.weight.numel()
     if total == 0:
         return 0.0
     return zeros / total

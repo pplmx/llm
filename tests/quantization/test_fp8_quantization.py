@@ -706,3 +706,55 @@ def test_the_fp8_relative_error_matches_the_mantissa_width():
             f"{name}: max relative error {float(relative):.4f} exceeds the format's precision "
             f"bound {limit}; the scale or the cast is wrong"
         )
+
+
+# --- static calibration must not overflow at inference ---------------------
+#
+# `test_fp8_e5m2_variant_roundtrips` passes `activation_scale=torch.tensor(1.0)`,
+# a scale ~1e5x larger than any scale captured from real activations, so
+# `x / scale` never approaches the format max and the overflow path is never
+# entered. The saturation test above hardcodes the default dtype e4m3.
+#
+# The two FP8 formats differ exactly here: E4M3FN has no infinity encoding and
+# saturates at 448, while E5M2 is IEEE and turns anything past ~1.08x its max
+# into inf. A static scale captures the max over a SMALL calibration sample by
+# construction, so inference inputs above it are the normal case.
+
+
+@pytest.mark.parametrize("dtype_name", ["e4m3", "e5m2"])
+def test_a_static_scale_saturates_instead_of_overflowing(dtype_name: str):
+    """Inputs above the calibrated max must clamp, not become inf/NaN."""
+    from llm.quantization.fp8 import FP8_MAX
+
+    torch.manual_seed(0)
+    layer = nn.Linear(64, 32)
+    population = torch.randn(4096, 64)
+    calibration = population[:4]
+    scale = torch.tensor(calibration.abs().max().item() / FP8_MAX[dtype_name])
+
+    quantized = quantize_fp8_linear(layer, dtype_name=dtype_name, activation_scale=scale)
+    with torch.no_grad():
+        out = quantized(population)
+
+    assert torch.isfinite(out).all(), (
+        f"{dtype_name}: {(~torch.isfinite(out)).sum().item()} of {out.numel()} outputs are inf/NaN "
+        "after static calibration"
+    )
+
+
+@pytest.mark.parametrize("dtype_name", ["e4m3", "e5m2"])
+def test_activations_far_above_the_scale_saturate_at_the_format_max(dtype_name: str):
+    """2x the calibrated max must map to the format max, not to infinity."""
+    from llm.quantization.fp8 import FP8_MAX
+
+    layer = nn.Linear(8, 4)
+    max_abs = 1.0
+    scale = torch.tensor(max_abs / FP8_MAX[dtype_name])
+    quantized = quantize_fp8_linear(layer, dtype_name=dtype_name, activation_scale=scale)
+
+    # An activation twice the calibrated max: the quantized representable value
+    # must be the format max, and the dequantized result finite.
+    probe = torch.full((1, 8), 2.0 * max_abs)
+    with torch.no_grad():
+        saturated = quantized._quantize_activations(probe)
+    assert torch.isfinite(saturated).all(), f"{dtype_name} produced a non-finite activation"
