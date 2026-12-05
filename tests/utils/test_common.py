@@ -18,22 +18,12 @@ def test_get_activation_layer_supported_activations():
         ("SiLU", nn.SiLU),
         ("swish", nn.SiLU),  # swish is an alias for SiLU
         ("SWISH", nn.SiLU),
-        ("glu", nn.GLU),  # GLU returns a lambda that instantiates GLU
-        ("GLU", nn.GLU),
         ("leaky_relu", nn.LeakyReLU),
         ("LEAKY_RELU", nn.LeakyReLU),
     ]
 
     for name, expected_class in test_cases:
-        activation_class = get_activation_layer(name)
-        # For GLU, the function returns a lambda that creates an instance.
-        # We need to check if the returned callable creates an instance of the expected class.
-        if expected_class == nn.GLU:
-            # Call the lambda to get an instance, then check its type
-            instance = activation_class()  # GLU requires dim, but for type check, we can pass a dummy
-            assert isinstance(instance, expected_class)
-        else:
-            assert activation_class == expected_class
+        assert get_activation_layer(name) == expected_class
 
 
 @pytest.mark.quick
@@ -52,7 +42,6 @@ def test_get_activation_layer_case_insensitivity():
     assert get_activation_layer("ReLU") == nn.ReLU
     assert get_activation_layer("SiLu") == nn.SiLU
     assert get_activation_layer("SwIsH") == nn.SiLU
-    assert get_activation_layer("GlU") == nn.GLU
     assert get_activation_layer("LeAkY_ReLu") == nn.LeakyReLU
 
 
@@ -108,3 +97,46 @@ def test_resolve_device_returns_the_same_torch_device_object():
     """An already-built ``torch.device`` is returned as-is, not re-wrapped."""
     device = torch.device("cpu")
     assert resolve_device(device) is device
+
+
+# --- "glu" is not a usable activation --------------------------------------
+#
+# `nn.GLU` halves its last dimension, but `MLP` sits it between
+# `fc1: hidden->intermediate` and `fc2: intermediate->hidden`, so the tensor
+# reaching `fc2` is half-width and the first forward raises
+# "mat1 and mat2 shapes cannot be multiplied". Config validation and
+# construction both succeeded, so the failure surfaced in the first training /
+# eval / serving step instead. The supported gating path is `use_glu=True`.
+
+
+@pytest.mark.quick
+def test_glu_is_refused_with_a_pointer_to_use_glu():
+    with pytest.raises(ValueError, match="use_glu=True"):
+        get_activation_layer("glu")
+
+    # Case-insensitive, like every other name.
+    with pytest.raises(ValueError, match="use_glu=True"):
+        get_activation_layer("GLU")
+
+
+@pytest.mark.quick
+def test_glu_is_not_advertised_as_supported():
+    """The error message must not list a name it then refuses."""
+    with pytest.raises(ValueError, match="Unsupported activation") as excinfo:
+        get_activation_layer("not_an_activation")
+
+    assert "glu" not in str(excinfo.value).replace("use_glu", "")
+
+
+@pytest.mark.quick
+def test_a_gated_mlp_is_available_through_use_glu_instead():
+    """The supported route really works, so the error names a real alternative."""
+    import torch
+
+    from llm.core.mlp import MLP
+
+    mlp = MLP(hidden_size=16, intermediate_size=32, use_glu=True, activation="silu").eval()
+    with torch.no_grad():
+        out = mlp(torch.randn(2, 3, 16))
+
+    assert out.shape == (2, 3, 16)

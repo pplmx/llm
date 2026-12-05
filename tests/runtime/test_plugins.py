@@ -159,8 +159,7 @@ def test_lazy_registry_names_trigger_the_bootstrap():
 
     # Force the cold state a fresh process starts in.
     peft_registry._methods_registered = False
-    peft_registry.PEFT_REGISTRY._entries.clear()
-    peft_registry.PEFT_REGISTRY._warming = False
+    peft_registry.PEFT_REGISTRY.reset_for_testing()
 
     names = peft_registry.PEFT_REGISTRY.names()
     assert names, "names() returned an empty list for a lazily-populated registry"
@@ -172,8 +171,7 @@ def test_lazy_registry_unknown_get_lists_the_builtins():
     from llm.core.peft import registry as peft_registry
 
     peft_registry._methods_registered = False
-    peft_registry.PEFT_REGISTRY._entries.clear()
-    peft_registry.PEFT_REGISTRY._warming = False
+    peft_registry.PEFT_REGISTRY.reset_for_testing()
 
     with pytest.raises(ValueError, match="not found") as excinfo:
         peft_registry.PEFT_REGISTRY.get("definitely_not_a_method")
@@ -194,8 +192,7 @@ def test_bootstrap_does_not_deadlock_with_the_warmup_hook():
     from llm.generation.registry import BACKEND_REGISTRY, ensure_backends_registered
 
     peft_registry._methods_registered = False
-    peft_registry.PEFT_REGISTRY._entries.clear()
-    peft_registry.PEFT_REGISTRY._warming = False
+    peft_registry.PEFT_REGISTRY.reset_for_testing()
 
     # Must return promptly; the surrounding test would hang otherwise.
     peft_registry.ensure_methods_registered()
@@ -324,3 +321,120 @@ def test_both_loader_paths_agree_on_rejecting_a_non_callable():
 
     assert registry_loaded == []
     assert hooks_invoked == []
+
+
+# --- a concurrent reader must not see a half-populated registry ------------
+#
+# The bootstrap's re-entrancy marker was a plain instance attribute, so a
+# second thread calling names()/get() during a cold start saw "someone is
+# warming", returned immediately, and read whatever had been registered so far
+# — an empty list, or {"layer_norm"} before "rms_norm" landed, which the model
+# config validator then reports as "Unknown norm_impl 'rms_norm'".
+
+
+def test_a_concurrent_reader_waits_for_the_bootstrap():
+    """A reader arriving mid-bootstrap must block, not read partial state."""
+    import threading
+    import time
+
+    from llm.runtime.registry import Registry
+
+    started = threading.Event()
+    release = threading.Event()
+    registry = Registry("Concurrent")
+
+    def bootstrap() -> None:
+        started.set()
+        release.wait(5)
+        registry.register("first", 1)
+        registry.register("second", 2)
+
+    registry.set_warmup(bootstrap)
+
+    observed: dict[str, list[str]] = {}
+
+    def reader(tag: str) -> None:
+        # No ``started.wait`` here: the OWNER is the thread that triggers the
+        # bootstrap, so waiting for the event inside it would deadlock before
+        # anything ran.
+        observed[tag] = sorted(registry.names())
+
+    owner = threading.Thread(target=reader, args=("owner",))
+    concurrent = threading.Thread(target=reader, args=("concurrent",))
+    owner.start()
+    # Let the owner enter the bootstrap (the event is set from inside it), then
+    # start the competitor while the bootstrap is still holding the registry.
+    assert started.wait(5), "the owner never entered the bootstrap"
+    concurrent.start()
+    time.sleep(0.2)
+
+    assert "concurrent" not in observed, "a second thread read the registry while the bootstrap was running"
+
+    release.set()
+    owner.join(5)
+    concurrent.join(5)
+
+    assert observed["owner"] == ["first", "second"]
+    assert observed["concurrent"] == ["first", "second"], (
+        f"the concurrent reader saw {observed['concurrent']!r} instead of the finished registry"
+    )
+
+
+def test_the_bootstrap_runs_once_across_threads():
+    """Two readers must not each run a non-idempotent bootstrap."""
+    import threading
+
+    from llm.runtime.registry import Registry
+
+    registry = Registry("OnceOnly")
+    calls = []
+
+    def bootstrap() -> None:
+        calls.append(1)
+        registry.register("only", 1)
+
+    registry.set_warmup(bootstrap)
+
+    threads = [threading.Thread(target=registry.names) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(5)
+
+    assert calls == [1], f"the bootstrap ran {len(calls)} times"
+
+
+def test_a_failed_bootstrap_is_retried_rather_than_remembered():
+    """A raising bootstrap must not leave the registry permanently empty."""
+    from llm.runtime.registry import Registry
+
+    registry = Registry("Retry")
+    attempts = []
+
+    def flaky() -> None:
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise RuntimeError("transient")
+        registry.register("later", 1)
+
+    registry.set_warmup(flaky)
+
+    with pytest.raises(RuntimeError, match="transient"):
+        registry.names()
+
+    # The next read must try again.
+    assert registry.names() == ["later"]
+    assert len(attempts) == 2
+
+
+def test_reset_for_testing_restores_the_cold_state():
+    """Clearing the entries alone is not enough once a bootstrap is remembered."""
+    from llm.runtime.registry import Registry
+
+    registry = Registry("Reset")
+    registry.set_warmup(lambda: registry.register("builtin", 1))
+    assert registry.names() == ["builtin"]
+
+    registry.reset_for_testing()
+
+    assert registry.names() == ["builtin"], "the registry stayed empty after a reset"

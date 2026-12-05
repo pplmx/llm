@@ -31,7 +31,7 @@ def _cold_start_twice(ensure, registry, guard_module, guard_flag):
     # both threads actually re-enter the bootstrap. (Clearing only the
     # entries leaves the flag True, which makes ``ensure`` return early and
     # the race invisible.)
-    registry._entries.clear()
+    registry.reset_for_testing()
     setattr(guard_module, guard_flag, False)
     results: list[BaseException | bool] = []
     barrier = threading.Barrier(3)  # 2 workers + main

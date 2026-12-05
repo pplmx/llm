@@ -81,12 +81,24 @@ def get_activation_layer(activation_name: str) -> Callable:
         case "silu" | "swish":  # swish is SiLU
             return nn.SiLU
         case "glu":
-            # Gated Linear Unit
-            return nn.GLU
+            # ``nn.GLU`` halves its last dimension, but ``MLP`` places the
+            # activation between ``fc1: hidden->intermediate`` and
+            # ``fc2: intermediate->hidden``, so the tensor reaching ``fc2``
+            # would be half-width and the first forward raises
+            # ``mat1 and mat2 shapes cannot be multiplied``. A config
+            # validation and a successful construction therefore both passed
+            # and the failure landed in the first training/eval/serving step.
+            # Gating is supported through ``use_glu=True``, which adds a
+            # ``gate_proj`` and keeps the widths consistent.
+            raise ValueError(
+                "mlp_activation='glu' is not usable as a plain activation: nn.GLU halves the "
+                "last dimension, so it cannot sit between the MLP's two full-width projections. "
+                "Use use_glu=True for a gated (SwiGLU-style) MLP, which adds a gate_proj instead."
+            )
         case "leaky_relu":
             return nn.LeakyReLU
         case _:
-            supported_activations = ["gelu", "relu", "silu", "swish", "glu", "leaky_relu"]
+            supported_activations = ["gelu", "relu", "silu", "swish", "leaky_relu"]
             raise ValueError(
                 f"Unsupported activation function: {activation_name}. Supported activations are: {supported_activations}"
             )

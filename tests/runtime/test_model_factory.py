@@ -110,7 +110,7 @@ def test_bootstrap_cold_start_race_is_serialized():
     # threads actually re-enter the bootstrap. (Clearing only the entries
     # leaves the flag True, making ``ensure`` return early and the race
     # invisible.)
-    MODEL_REGISTRY._entries.clear()
+    MODEL_REGISTRY.reset_for_testing()
     boot._builtins_registered = False
     results: list[BaseException | bool] = []
     barrier = threading.Barrier(3)  # 2 workers + main
