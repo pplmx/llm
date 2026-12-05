@@ -12,6 +12,7 @@ before version stamping says so instead of inventing a version.
 
 from __future__ import annotations
 
+import itertools
 import json
 from pathlib import Path
 from typing import Any
@@ -182,6 +183,49 @@ def render_list(checkpoints: list[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
+def _best_loss_resets(checkpoints: list[dict[str, Any]]) -> list[tuple[str, float, str, float]]:
+    """Find adjacent snapshots whose ``best_loss`` went UP.
+
+    Within one run ``best_loss`` is monotone non-increasing, so an increase
+    means the directory holds snapshots from more than one run — a resumed run
+    that started from scratch, or two experiments sharing a ``checkpoint_dir``.
+    That matters because the epochs interleave: resuming from the older run's
+    ``latest`` silently discards the other run's progress, and the listing alone
+    makes the two look like one continuous schedule.
+
+    Returns ``(earlier_name, earlier_best, later_name, later_best)`` per
+    transition, ordered by the listing order the caller already applied.
+    """
+    usable = [
+        (str(info["checkpoint"]), float(info["best_loss"]))
+        for info in checkpoints
+        if "error" not in info and isinstance(info.get("best_loss"), (int, float))
+    ]
+    return [
+        (earlier[0], earlier[1], later[0], later[1])
+        for earlier, later in itertools.pairwise(usable)
+        if later[1] > earlier[1]
+    ]
+
+
+def render_run_discontinuity(checkpoints: list[dict[str, Any]]) -> str | None:
+    """A warning line when the directory mixes runs, else ``None``."""
+    resets = _best_loss_resets(checkpoints)
+    if not resets:
+        return None
+    details = "; ".join(
+        f"{later_name} has best_loss {later_best:g} above {earlier_name}'s {earlier_best:g}"
+        for earlier_name, earlier_best, later_name, later_best in resets
+    )
+    return (
+        "note: best_loss increases across snapshots, so this directory holds more than one run\n"
+        f"      ({details}).\n"
+        "      best_loss only decreases within a run, so resuming from `latest` may discard the "
+        "other run's progress;\n"
+        "      use `--diff` to confirm the architecture matches before resuming."
+    )
+
+
 def _json_safe(info: dict[str, Any]) -> dict[str, Any]:
     return dict(info)
 
@@ -218,6 +262,10 @@ def main(
             typer.echo(json.dumps(checkpoints, indent=2, sort_keys=True, default=str))
         else:
             typer.echo(render_list(checkpoints))
+            warning = render_run_discontinuity(checkpoints)
+            if warning is not None:
+                typer.echo("")
+                typer.echo(warning)
         return
 
     meta_path = _resolve_meta_path(target)

@@ -404,3 +404,78 @@ def test_diff_uses_the_same_legacy_sidecar_semantics_as_a_resume(ckpt_dir: Path)
     guard = _model_config_mismatches(new_sidecar, old_sidecar)
     assert "scale_embeddings" in guard
     assert sorted(guard) == ["scale_embeddings"]
+
+
+# --- a directory may hold more than one run --------------------------------
+#
+# Within one run `best_loss` is monotone non-increasing, so an increase means
+# two experiments share the directory. The listing alone makes them look like
+# one continuous schedule, and resuming from the older run's `latest` silently
+# discards the other's progress.
+
+
+def test_all_warns_when_best_loss_increases_across_snapshots(tmp_path: Path):
+    """Two runs in one directory are flagged, with the transitions named."""
+    import json
+
+    def write(name: str, epoch: int, loss: float, best: float) -> None:
+        (tmp_path / f"{name}.meta.json").write_text(
+            json.dumps({"format_version": "2.0", "epoch": epoch, "loss": loss, "best_loss": best, "model_config": {}})
+        )
+
+    # Run A converges, then run B starts over with a worse loss.
+    write("epoch_1", 0, 0.9, 0.9)
+    write("epoch_2", 1, 0.3, 0.3)
+    write("epoch_3", 2, 0.1, 0.1)
+    write("epoch_4", 3, 0.8, 0.8)
+
+    result = _run(str(tmp_path), "--all")
+
+    assert result.exit_code == 0, result.output
+    assert "more than one run" in result.output
+    assert "epoch_4" in result.output
+
+
+def test_all_is_silent_for_a_single_converging_run(tmp_path: Path):
+    """A normal run's best_loss never rises; no warning must appear."""
+    import json
+
+    for epoch, best in enumerate((0.9, 0.6, 0.6, 0.2)):
+        (tmp_path / f"epoch_{epoch + 1}.meta.json").write_text(
+            json.dumps({"format_version": "2.0", "epoch": epoch, "loss": best, "best_loss": best, "model_config": {}})
+        )
+
+    result = _run(str(tmp_path), "--all")
+
+    assert result.exit_code == 0, result.output
+    assert "more than one run" not in result.output
+
+
+def test_the_reset_detector_ignores_unreadable_entries():
+    from llm.cli.inspect_ckpt import _best_loss_resets
+
+    checkpoints = [
+        {"checkpoint": "a", "best_loss": 0.5},
+        {"checkpoint": "broken", "error": "bad json"},
+        {"checkpoint": "b", "best_loss": 0.4},
+        {"checkpoint": "c", "best_loss": 0.3},
+    ]
+
+    assert _best_loss_resets(checkpoints) == []
+
+
+def test_all_json_output_stays_clean_of_the_warning(tmp_path: Path):
+    """The note is prose; machine consumers must not have to parse it."""
+    import json
+
+    (tmp_path / "a.meta.json").write_text(
+        json.dumps({"format_version": "2.0", "epoch": 0, "loss": 0.1, "best_loss": 0.1, "model_config": {}})
+    )
+    (tmp_path / "b.meta.json").write_text(
+        json.dumps({"format_version": "2.0", "epoch": 1, "loss": 0.9, "best_loss": 0.9, "model_config": {}})
+    )
+
+    result = _run(str(tmp_path), "--all", "--json")
+
+    assert result.exit_code == 0, result.output
+    json.loads(result.output)  # must parse as a bare list
