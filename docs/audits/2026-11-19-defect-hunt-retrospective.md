@@ -168,6 +168,30 @@ unguarded, assert on the **source text**:
 - the vocabulary guard's **wiring** test — the helper exists *and* is called after
   `data_module.setup()`, because the six behavioural tests could not tell the difference.
 
+### 3.4b Mechanical sweeps over a whole class of constant
+
+The sibling scan above is manual: fix one site, grep for its twins. A stronger form
+sweeps the entire repository for every member of a class at once, so the list is
+complete before any single value is judged. Two sweeps proved worth running, and one
+paid for itself only on a later round:
+
+- **Every environment gate, at once.** `grep -rn "MIN_FREE\|min_free_bytes" tests/`
+  listed nine constants across six files. Two of them, in
+  `test_tensor_parallel.py` and `e2e/test_tp_dp_2d_engine.py`, were the *same*
+  1 GiB value producing the *same* `Cuda failure 2 'out of memory'` — the second
+  was found only by sweeping, one round after the first was fixed by hand. The
+  remaining seven were correct. **The sweep also has to bound in both directions**:
+  the two-rank tests pass on ~2.7 GB free, so raising every constant to the
+  multi-rank value would have traded a crash for silent loss of coverage.
+- **Every config field, at once.** `set(Config.model_fields) - {fields read anywhere}`
+  is a two-line check for a field that a YAML accepts and nothing consumes. Note
+  the false-positive mode: `getattr(cfg, "name")` reads are invisible to a `\.name\b`
+  regex, so the search must also match the bare quoted string.
+
+The general shape: when a defect is found in one instance of a repeated pattern,
+enumerate all instances before fixing any of them, and record why each of the others
+is correct. Fixing the one you happened to find leaves the rest live.
+
 ### 3.5 Degenerate-input scanning
 
 Single-sample batches, zero-length sequences, empty eval splits, non-finite values. Found the
