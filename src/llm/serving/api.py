@@ -189,6 +189,20 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None, Any]:
         logger.info("Shutting down...")
 
 
+def _attention_impl_of(model: object) -> str | None:
+    """The attention backend the loaded model actually uses, if discoverable.
+
+    ``ServingConfig.attn_impl`` is a fallback for building a model without a
+    checkpoint; for a loaded model the backend comes from the checkpoint, so the
+    config value can be wrong in the log line as well.
+    """
+    blocks = getattr(model, "transformer_blocks", None)
+    if not blocks:
+        return None
+    name = type(blocks[0].self_attn).__name__
+    return {"MultiHeadAttention": "mha", "MultiLatentAttention": "mla", "FlashAttention": "flash_attn"}.get(name)
+
+
 def _log_server_config(
     generation_service: ServingGenerationService,
     config: ServingConfig,
@@ -220,9 +234,20 @@ def _log_server_config(
             "param_count_trainable": trainable_params,
             "dtype": dtype_str,
             "device": device_str,
-            "max_seq_len": config.max_seq_len,
-            "attn_impl": config.attn_impl,
+            # Report what the MODEL actually runs with, not what the serving
+            # config asked for. For a loaded checkpoint the two differ: the
+            # architecture comes from the checkpoint's sidecar, while
+            # ``ServingConfig`` only supplies fallbacks. Measured on a
+            # checkpoint trained at ``max_seq_len=16``, this line said 128 (the
+            # ServingConfig default) while the model ran at 16 — the one number
+            # an operator compares when a prompt is rejected for exceeding the
+            # context window.
+            "max_seq_len": getattr(model, "max_seq_len", config.max_seq_len),
+            "attn_impl": _attention_impl_of(model) or config.attn_impl,
             "mlp_impl": config.mlp_impl,
+            # Keep the requested value visible when it differs, so a config that
+            # silently did nothing is not mistaken for one that took effect.
+            "max_seq_len_requested": config.max_seq_len,
             "generation_backend": config.generation_backend,
             "enable_prefix_cache": config.enable_prefix_cache,
             "use_paged_attention": config.use_paged_attention,

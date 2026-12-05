@@ -42,7 +42,8 @@ uv run llm serve
 ```json
 {"event": "server_config", "model_class": "DecoderModel", "param_count_total": <N>,
  "param_count_trainable": <N>, "dtype": "torch.float32", "device": "<auto>",
- "max_seq_len": 128, "attn_impl": "mha", "mlp_impl": "mlp",
+ "max_seq_len": <model>, "max_seq_len_requested": <config>,
+ "attn_impl": "mha", "mlp_impl": "mlp",
  "generation_backend": "eager", "enable_prefix_cache": false,
  "use_paged_attention": false, "api_key_set": false}
 ```

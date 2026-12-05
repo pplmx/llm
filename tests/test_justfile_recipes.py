@@ -215,3 +215,31 @@ def test_the_frozen_flag_actually_reaches_a_uv_sync_recipe():
     assert {"sync", "dev", "sync-perf", "sync-full"} <= set(syncing), (
         f"the recipe scan found no `uv sync` in the expected recipes (found {syncing})"
     )
+
+
+def test_the_wheel_check_recipe_installs_and_runs_the_artefact():
+    """A recipe that only builds would not catch an uninstallable wheel.
+
+    The retrospective's checklist says to install the built artefact and use it,
+    and records why: a release shipped a CLI that could not start at all because
+    a dependency was only transitive, and nothing had ever installed the wheel.
+
+    Read from the raw file rather than `_recipe_bodies`: that helper stops a
+    body at the first line starting with a non-space character, which an
+    embedded heredoc's payload is.
+    """
+    text = JUSTFILE.read_text(encoding="utf-8")
+    start = text.index("\nwheel-check:")
+    # The body runs until the next recipe (a non-indented, non-comment line).
+    body_lines = []
+    for line in text[start + 1 :].split("\n")[1:]:
+        if line and not line[0].isspace() and not line.startswith("#"):
+            break
+        body_lines.append(line)
+    body = "\n".join(body_lines)
+
+    assert body.strip(), "the wheel-check recipe is gone"
+    assert "uv pip install" in body, "wheel-check never installs the wheel"
+    assert "llm --version" in body, "wheel-check does not run the installed CLI"
+    assert "import llm" in body, "wheel-check does not import the package from the venv"
+    assert "uv build" in body, "wheel-check does not build the wheel it installs"

@@ -55,6 +55,47 @@ sync-full:
 build:
     uv build
 
+# Install the built wheel into a throwaway venv and USE it -- build, install,
+# then run the CLI and import every module from that venv. A green test suite
+# says nothing about the wheel: a release once shipped a CLI that could not
+# start at all because a dependency was only transitive, and nothing had ever
+# installed the artefact. Run this before publishing.
+wheel-check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    rm -rf dist .wheel-check
+    uv build --wheel
+    WHEEL="$(ls dist/llm-*.whl | head -1)"
+    echo ">>> installing $WHEEL into a clean venv"
+    uv venv .wheel-check
+    VIRTUAL_ENV=.wheel-check uv pip install --quiet "$WHEEL"
+    echo ">>> llm --version"
+    .wheel-check/bin/llm --version
+    echo ">>> llm --help lists every command"
+    .wheel-check/bin/llm --help | grep -q inspect-ckpt
+    .wheel-check/bin/llm --help | grep -q migrate-ckpt
+    echo ">>> every module imports from the installed wheel"
+    .wheel-check/bin/python - <<'PYEOF'
+    import importlib, pkgutil, sys
+    import llm
+    failures = []
+    for info in pkgutil.walk_packages(llm.__path__, prefix="llm."):
+        try:
+            importlib.import_module(info.name)
+        except Exception as exc:
+            failures.append(f"{info.name}: {type(exc).__name__}: {exc}")
+    if failures:
+        print("FAILED imports:", file=sys.stderr)
+        for line in failures[:20]:
+            print(" ", line, file=sys.stderr)
+        sys.exit(1)
+    print(f"    {len(list(pkgutil.walk_packages(llm.__path__)))} subpackages import cleanly")
+    PYEOF
+    echo ">>> registries populated from entry points"
+    .wheel-check/bin/python -c "from llm.core.registry import ATTENTION_REGISTRY; assert ATTENTION_REGISTRY.names(), 'empty'"
+    rm -rf .wheel-check
+    echo ">>> wheel-check OK"
+
 # Test all
 test:
     uv run --frozen pytest

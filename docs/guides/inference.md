@@ -284,7 +284,8 @@ resolved to:
 {"event": "server_config", "model_class": "DecoderModel",
  "param_count_total": <N>, "param_count_trainable": <N>,
  "dtype": "torch.float32", "device": "<cuda:0 | cpu>",
- "max_seq_len": 128, "attn_impl": "mha", "mlp_impl": "mlp",
+ "max_seq_len": <model>, "max_seq_len_requested": <config>,
+ "attn_impl": "mha", "mlp_impl": "mlp",
  "generation_backend": "eager", "enable_prefix_cache": false,
  "use_paged_attention": false, "api_key_set": false}
 ```
@@ -294,6 +295,8 @@ Fields:
 | Field                    | Notes                                                                                                                                       |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
 | `model_class`            | `type(model).__name__` — `DecoderModel` for built-in, custom for third-party                                                                |
+| `max_seq_len`            | the LOADED model's context window (from the checkpoint sidecar)                                                                             |
+| `max_seq_len_requested`  | what `ServingConfig` asked for; shown so a difference is visible                                                                            |
 | `param_count_total`      | every parameter (trainable + frozen)                                                                                                        |
 | `param_count_trainable`  | `requires_grad=True` only — useful sanity check that PEFT froze the base                                                                    |
 | `dtype` / `device`       | from the first parameter; `"unknown"` if the model has none                                                                                 |
