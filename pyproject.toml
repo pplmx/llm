@@ -251,7 +251,14 @@ tests = ["tests", "*/llm/tests"]
 # CUDA-only paths with the ``gpu`` marker so they skip cleanly instead of
 # failing. The numbers above are from the marker set in ``Justfile``'s
 # ``test-cov-fast``; re-measure there before moving the bar.
-fail_under = 77
+#
+# Raised 77 -> 84 after measuring: the same marker set reports 86.93% line
+# coverage (and 88.95% from the XML `line-rate`), so the old floor sat nine
+# points below the real number and could not detect a regression until coverage
+# had already fallen a long way. 84 keeps a ~2.9-point margin, which is enough
+# that ordinary churn does not trip it while a real drop does. Re-measure with
+# `just test-cov-fast` before moving it again.
+fail_under = 84
 # NOTE ``if self.debug:`` used to be listed here. No code in ``src/llm`` has a
 # ``debug`` attribute (``grep -rn "self.debug" src/`` is empty), so the pattern
 # matched nothing — and would have silently excluded BOTH arms of any future

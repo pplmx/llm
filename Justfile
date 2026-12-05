@@ -146,7 +146,7 @@ test-heavy:
 # Test with coverage and allure reports (for CI).
 # ``--cov-fail-under`` enforces the bar from CI (see pyproject [tool.coverage.report]).
 test-cov:
-    uv run --frozen pytest --cov=llm --cov-fail-under=77 --cov-report=term-missing --cov-report=html --cov-report=lcov --cov-report=xml --alluredir=allure-results
+    uv run --frozen pytest --cov=llm --cov-fail-under=84 --cov-report=term-missing --cov-report=html --cov-report=lcov --cov-report=xml --alluredir=allure-results
 
 # Core CPU suite + coverage — the per-push CI gate.
 # Excludes GPU/heavy/e2e (CPU-clean); the coverage bar is calibrated to THIS
@@ -157,7 +157,7 @@ test-cov:
 # those are now excluded here and run in test/heavy/e2e/full).
 # CPU-clean suite + coverage — the per-push CI gate.
 test-cov-fast:
-    uv run --frozen pytest -m "not heavy and not e2e and not gpu and not multi_gpu and not full_cluster and not need_gpu" --cov=llm --cov-fail-under=77 --cov-report=term-missing --cov-report=xml
+    uv run --frozen pytest -m "not heavy and not e2e and not gpu and not multi_gpu and not full_cluster and not need_gpu" --cov=llm --cov-fail-under=84 --cov-report=term-missing --cov-report=xml
 
 # Test e2e only
 test-e2e:
