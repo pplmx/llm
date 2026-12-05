@@ -107,7 +107,11 @@ llm serve [OPTIONS]   # 实际参数全部来自 LLM_SERVING_* 环境变量（�
 | `LLM_SERVING_TOKENIZER_TYPE`          | simple   | `simple` / `hf`                                                                                                            |
 | `LLM_SERVING_DEVICE`                  | auto     | 推理设备                                                                                                                   |
 | `LLM_SERVING_GENERATION_BACKEND`      | eager    | `eager` / `batched`（speculative 需要 target + draft 双模型，走 Python API，见 [Inference Guide](../guides/inference.md)） |
-| `LLM_SERVING_COMPILE_MODEL`           | false    | 启动时 torch.compile                                                                                                       |
+| `LLM_SERVING_COMPILE_MODEL`           | false    | 启动时 torch.compile（CPU 与 CUDA 均生效；实测 CPU 上 1.2–1.6x）                                                           |
+| `LLM_SERVING_COMPILE_MODE`            | default  | torch.compile 模式：`default` / `reduce-overhead` / `max-autotune`                                                         |
+| `LLM_SERVING_USE_ROPE`                | None     | 仅对**无 `model_config` 副档**的旧 checkpoint：声明位置方案为 RoPE。留空则拒绝启动（位置编码无法从权重反推）               |
+| `LLM_SERVING_ROPE_THETA`              | None     | `use_rope=true` 时的 RoPE 基频                                                                                             |
+| `LLM_SERVING_USE_ALIBI`               | None     | 同上，声明 ALiBi 位置编码；与 `USE_ROPE` 互斥                                                                              |
 | `LLM_SERVING_MAX_CONCURRENT_REQUESTS` | 4        | 并发请求上限（semaphore）                                                                                                  |
 | `LLM_SERVING_MAX_REQUEST_BYTES`       | 16777216 | 请求体大小上限（字节）；超限在模型执行前直接返回 `413`                                                                     |
 | `LLM_SERVING_REQUEST_TIMEOUT`         | 60.0     | 单请求超时（秒）                                                                                                           |
