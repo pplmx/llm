@@ -18,6 +18,8 @@ uv run scripts/<script_name>.py [options]
 | `train_simple_decoder.py` | Train a decoder model on text files                  |
 | `benchmark_inference.py`  | Benchmark inference performance                      |
 | `quantize_eval.py`        | Perplexity gate before/after GPTQ on a real model    |
+| `diff_junit.py`           | Compare two pytest JUnit reports case by case        |
+| `verify_guards.py`        | Re-check that each regression guard still fires      |
 
 ## Script Details
 
@@ -52,6 +54,25 @@ uv run scripts/train_simple_decoder.py \
   --epochs 10 \
   --batch-size 32
 ```
+
+### verify_guards.py
+
+A guard test is only as good as the day it was written: a later refactor can turn it into a
+test that passes with and without the fix, and nothing notices because the suite is green
+either way.
+
+```bash
+# Revert every recorded fix in turn and confirm the guard test goes red
+uv run scripts/verify_guards.py
+
+# Just a few
+uv run scripts/verify_guards.py --only alibi fp8
+uv run scripts/verify_guards.py --list
+```
+
+Each entry pairs a one-line mutation with the test file that must notice it. The script
+rewrites source files in place and restores them, so it refuses to run when `src/` has
+uncommitted changes. Exit status is 1 if any guard stays green after its fix is reverted.
 
 ### benchmark_inference.py
 

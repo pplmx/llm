@@ -1,0 +1,236 @@
+"""Re-verify that a regression guard still fires when its fix is reverted.
+
+A guard test is only as good as the day it was written. A later refactor can
+quietly turn it into a test that passes both with and without the fix — it then
+reports safety it does not provide, and nothing notices, because the suite is
+green either way.
+
+This script performs that check mechanically: for each entry it reverts one
+fix in place, runs the named test file, records whether the test went RED, and
+restores the file. A "STILL GREEN" verdict means the guard is dead.
+
+Usage:
+    uv run scripts/verify_guards.py
+    uv run scripts/verify_guards.py --only alibi fp8
+
+Exit status is 1 when any guard fails to fire, so this can run in CI if a
+project wants that (it is a slow check — it runs one test file per entry).
+
+Why the mutations live here rather than in the test suite: a test that reverts
+production code would have to write to `src/`, which no test may do. This is a
+developer tool, run deliberately.
+"""
+
+from __future__ import annotations
+
+import argparse
+import pathlib
+import shutil
+import subprocess
+import sys
+from dataclasses import dataclass
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
+
+
+@dataclass(frozen=True)
+class Guard:
+    """One fix, the code that fixes it, and the test that must notice its absence."""
+
+    name: str
+    source: str
+    fixed: str
+    broken: str
+    test: str
+
+
+#: Each entry records a defect fixed in this repository, the one-line change
+#: that reintroduces it, and the test file that must go red.
+GUARDS: tuple[Guard, ...] = (
+    Guard(
+        name="alibi-odd-exponents",
+        source="src/llm/core/alibi.py",
+        fixed="extra_powers = torch.arange(1, 2 * num_remaining, 2)",
+        broken="extra_powers = torch.arange(1, num_remaining + 1)",
+        test="tests/core/test_alibi.py",
+    ),
+    Guard(
+        name="embedding-scale-flag",
+        source="src/llm/compat/weight_mapping.py",
+        fixed='"scale_embeddings": hf_config.get("scale_embeddings", False),',
+        broken="",
+        test="tests/compat/test_hf_loader.py",
+    ),
+    Guard(
+        name="use-alibi-read-back",
+        source="src/llm/compat/weight_mapping.py",
+        fixed='"use_alibi": hf_config.get("use_alibi", False),',
+        broken="",
+        test="tests/compat/test_hf_loader.py",
+    ),
+    Guard(
+        name="streaming-tail-kept",
+        source="src/llm/data/datasets/streaming.py",
+        fixed="token_buffer = token_buffer[self.max_seq_len - self.overlap :]",
+        broken="token_buffer = token_buffer[self.max_seq_len - self.overlap :] if self.overlap > 0 else []",
+        test="tests/data/test_streaming.py",
+    ),
+    Guard(
+        name="grpo-lower-clip",
+        source="src/llm/training/rlhf/grpo.py",
+        fixed="torch.min(ratio * adv, clipped * adv).mean()",
+        broken="(torch.min(ratio, clipped) * adv).mean()",
+        test="tests/training/test_grpo.py",
+    ),
+    Guard(
+        name="qat-with-peft",
+        source="src/llm/training/tasks/lm_task.py",
+        fixed="            self._apply_qat_if_enabled(model, t_cfg)\n            return model",
+        broken="            return model",
+        test="tests/training/test_peft_registry_integration.py",
+    ),
+    Guard(
+        name="fp8-clamp",
+        source="src/llm/quantization/_fp8_layer.py",
+        fixed="return x_scaled.clamp(-fmax, fmax).to(fp8_dtype).to(x.dtype) * scale",
+        broken="return x_scaled.to(fp8_dtype).to(x.dtype) * scale",
+        test="tests/quantization/test_fp8_quantization.py",
+    ),
+    Guard(
+        name="prune-whole-model",
+        source="src/llm/quantization/prune.py",
+        fixed=(
+            "        elif isinstance(module, nn.Linear):\n"
+            "            # An untouched dense layer counts in full and contributes no zeros.\n"
+            "            total += module.weight.numel()"
+        ),
+        broken="",
+        test="tests/quantization/test_prune.py",
+    ),
+    Guard(
+        name="seed-one-refused",
+        source="src/llm/serving/schemas.py",
+        fixed='            "seed": self.seed,\n            "tools": self.tools,',
+        broken=(
+            '            "seed": self.seed if self.seed is not None and self.seed != 1 else None,\n'
+            '            "tools": self.tools,'
+        ),
+        test="tests/serving/test_schemas.py",
+    ),
+    Guard(
+        name="dotted-stem",
+        source="src/llm/checkpoint/format.py",
+        fixed=(
+            "    stem = p.name\n"
+            "    for suffix in (SAFETENSORS_SUFFIX, META_SUFFIX, EXTRA_STATE_SUFFIX, LEGACY_SUFFIX):\n"
+            "        if stem.endswith(suffix):\n"
+            "            stem = stem[: -len(suffix)]\n"
+            "            break"
+        ),
+        broken="    stem = p.name[: -len(LEGACY_SUFFIX)] if p.suffix == LEGACY_SUFFIX else p.stem",
+        test="tests/training/test_migrate_ckpt.py",
+    ),
+    Guard(
+        name="cpu-compile",
+        source="src/llm/serving/loader.py",
+        fixed="    if not config.compile_model:\n        return model",
+        broken='    if not config.compile_model or config.device == "cpu":\n        return model',
+        test="tests/serving/test_compile_actually_compiles.py",
+    ),
+    Guard(
+        name="glu-refused",
+        source="src/llm/utils/common.py",
+        fixed='        case "glu":',
+        broken='        case "glu":\n            return nn.GLU',
+        test="tests/utils/test_common.py",
+    ),
+)
+
+
+def _run_guard(guard: Guard) -> str:
+    """Revert one fix, run its test file, restore. Returns a verdict string."""
+    path = REPO_ROOT / guard.source
+    original = path.read_text(encoding="utf-8")
+    if guard.fixed not in original:
+        return "STALE (pattern no longer in the source)"
+    if guard.fixed == guard.broken:
+        return "INVALID (fixed and broken text are identical)"
+
+    mutated = original.replace(guard.fixed, guard.broken, 1)
+    try:
+        path.write_text(mutated, encoding="utf-8")
+        completed = subprocess.run(  # noqa: S603 - fixed argv, repo-relative paths
+            [sys.executable, "-m", "pytest", guard.test, "-q", "--tb=no", "-p", "no:cacheprovider"],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            timeout=900,
+        )
+    finally:
+        path.write_text(original, encoding="utf-8")
+
+    return "RED (guard fires)" if completed.returncode != 0 else "GREEN (guard is dead)"
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--only",
+        nargs="+",
+        metavar="NAME",
+        help="Run only these guards (substring match on the name).",
+    )
+    parser.add_argument(
+        "--list",
+        action="store_true",
+        help="List the registered guards and exit.",
+    )
+    args = parser.parse_args()
+
+    if args.list:
+        for guard in GUARDS:
+            print(f"{guard.name:24} {guard.source}  ->  {guard.test}")
+        return 0
+
+    selected = [g for g in GUARDS if not args.only or any(token in g.name for token in args.only)]
+    if not selected:
+        print(f"no guard matched {args.only!r}", file=sys.stderr)
+        return 2
+
+    # Refuse to run on a dirty tree: the script rewrites source files in place,
+    # and a dirty file would make "restore" write back the wrong content.
+    status = subprocess.run(  # noqa: S603
+        [shutil.which("git") or "git", "status", "--porcelain", "--", "src/"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    if status.stdout.strip():
+        print(
+            "refusing to run: src/ has uncommitted changes, so restoring a mutated "
+            "file could discard them:\n" + status.stdout,
+            file=sys.stderr,
+        )
+        return 2
+
+    width = max(len(g.name) for g in selected)
+    print(f"{'guard':{width}}  verdict")
+    print("-" * (width + 40))
+    dead: list[str] = []
+    for guard in selected:
+        verdict = _run_guard(guard)
+        print(f"{guard.name:{width}}  {verdict}")
+        if not verdict.startswith("RED"):
+            dead.append(guard.name)
+
+    print()
+    if dead:
+        print(f"{len(dead)} guard(s) do not fire when their fix is reverted: {dead}", file=sys.stderr)
+        return 1
+    print(f"all {len(selected)} guards fire when their fix is reverted")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
