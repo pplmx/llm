@@ -58,7 +58,16 @@ from tests.support.devices import all_gpu_devices
 # gate and timed out on macOS). Dropped from the gate; still runs via `test-e2e`.
 pytestmark = pytest.mark.e2e
 
-ENGINE_2D_MIN_FREE_BYTES = 1 * 1024**3
+#: Free VRAM each rank needs before a multi-rank TP+DP engine spawn is tried.
+#:
+#: 1 GiB was not a gate. A host whose 80 GB cards each had ~2.7 GB free passed
+#: it, the 4/6-rank spawn started, and every rank then died with
+#: ``Cuda failure 2 'out of memory'`` -- a crash where this gate exists to
+#: produce a clean skip. The sibling file
+#: ``tests/training/distributed/test_tensor_parallel.py`` carried the identical
+#: 1 GiB constant and the identical failure; both were raised to the value the
+#: eight-GPU cases there already used explicitly.
+ENGINE_2D_MIN_FREE_BYTES = 16 * 1024**3
 # Generous but bounded: on a shared box hosting another GPU workload, a
 # multi-rank NCCL rendezvous + tiny training run can take minutes to spin up
 # (observed 6-GPU engine e2e and 4-GPU wrap timing out at 180-240s under load,
