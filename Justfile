@@ -55,11 +55,19 @@ sync-full:
 build:
     uv build
 
-# Install the built wheel into a throwaway venv and USE it -- build, install,
-# then run the CLI and import every module from that venv. A green test suite
-# says nothing about the wheel: a release once shipped a CLI that could not
-# start at all because a dependency was only transitive, and nothing had ever
-# installed the artefact. Run this before publishing.
+# Run the CPU gate twice and diff PER-TEST outcomes (a count can hide a swap).
+determinism:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    MARK='not heavy and not e2e and not gpu and not multi_gpu and not full_cluster and not need_gpu'
+    echo ">>> run 1"
+    uv run --frozen pytest -m "$MARK" -p no:cacheprovider --tb=no -q --junitxml=/tmp/determinism-1.xml
+    echo ">>> run 2"
+    uv run --frozen pytest -m "$MARK" -p no:cacheprovider --tb=no -q --junitxml=/tmp/determinism-2.xml
+    echo ">>> diffing outcomes"
+    uv run --frozen python scripts/diff_junit.py /tmp/determinism-1.xml /tmp/determinism-2.xml
+
+# Install the built wheel in a clean venv and run it -- use before publishing.
 wheel-check:
     #!/usr/bin/env bash
     set -euo pipefail
