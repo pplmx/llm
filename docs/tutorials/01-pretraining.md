@@ -70,7 +70,7 @@ apply_to_config(cfg, C4_PRESET)
 | 学习演示 | 1MB - 10MB  | `data_source: hf` + 切小流的 `c4` 子集        |
 | 实际训练 | 100GB+      | `data_source: hf` + C4 / The Pile / RedPajama |
 
-> **提示**：生产规模数据集建议使用 DVC（`dvc init && dvc add data/`）进行版本追踪，配合 `dvc.yaml` pipeline 确保数据可复现。详见 [数据管道指南](../guides/data.md)。
+> **提示**：生产规模数据集建议使用 DVC（`dvc init && dvc add data/`）进行版本追踪，配合 `dvc.yaml` pipeline 确保数据可复现。DVC 在可选依赖组 `dvc` 里，先 `uv sync --extra dvc`；没装时 `llm.data.dvc` 的 helper 会抛带安装提示的 `ImportError`，不会静默降级。详见 [数据管道指南](../guides/data.md)。
 
 ---
 
@@ -287,9 +287,15 @@ logging:
   log_dir: runs/streaming_demo
 ```
 
+TensorBoard 支持在可选依赖组 `logging` 里，基础安装没有它：
+
 ```bash
+uv sync --extra logging    # 一次性安装 tensorboard
 uv run tensorboard --logdir runs/
 ```
+
+没装时训练**不会失败**——`TensorBoardCallback` 会打一行警告并跳过记录。所以如果
+`runs/` 一直是空的，先确认这个 extra。
 
 PEFT 训练还会写额外指标：`adalora/effective_rank`（T3 #42）。
 

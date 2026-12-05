@@ -388,9 +388,14 @@ logging:
   log_dir: runs/sft_demo
 ```
 
+TensorBoard 在可选依赖组 `logging` 里，基础安装没有：
+
 ```bash
+uv sync --extra logging    # 一次性安装 tensorboard
 uv run tensorboard --logdir runs/
 ```
+
+没装时训练不会失败——回调打一行警告后跳过记录，`runs/` 会是空的。
 
 PEFT 训练还会写额外指标：`adalora/effective_rank`（T3 #42）。
 
