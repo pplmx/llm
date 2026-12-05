@@ -33,6 +33,38 @@ class LineTokenizer:
         return [ord(char) % self.modulus for char in text]
 
 
+class CharTokenizer:
+    """Printable-ASCII tokenizer whose ``encode``/``decode`` are exact inverses.
+
+    ``StubTokenizer.decode`` returns one fixed character for every id list, so
+    it cannot show that a decoded string *grows* — which is exactly what a
+    constrained-decoding hook (``logits_processor(logits, text_so_far)``), a
+    stop sequence, or any incremental-emission test needs to observe. Here one
+    character is one id, so ``decode(generated_ids)`` is the text those ids
+    spell.
+
+    The mapping is ``id = ord(char) - 32`` over printable ASCII (space .. ``~``),
+    giving ids 0..94; ``eos_token_id`` sits just past that range. Id 0 is the
+    space character, which the engine masks like a pad token, so a test that
+    pins a token should pick an id whose character matters (``3`` → ``#``).
+    """
+
+    eos_token_id: int = 99
+
+    def __init__(self, pad_token_id: int | None = None):
+        self._pad_token_id = pad_token_id
+
+    @property
+    def pad_token_id(self) -> int | None:
+        return self._pad_token_id
+
+    def encode(self, text: str) -> list[int]:
+        return [ord(char) - 32 for char in text]
+
+    def decode(self, ids: list[int]) -> str:
+        return "".join(chr(i + 32) for i in ids)
+
+
 class CharBoundTokenizer(LineTokenizer):
     """Ord-based tokenizer with bounded encode length (e.g. PPO prompt tasks)."""
 

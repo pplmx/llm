@@ -167,6 +167,12 @@ class BatchedGenerationBackend(GenerationBackend):
             frequency_penalty=config.frequency_penalty,
             presence_penalty=config.presence_penalty,
             logit_bias=cast(Any, config.logit_bias),
+            # Constrained decoding: the eager backend forwards this and the
+            # batched one did not, so ``response_format`` silently produced
+            # unconstrained text on this backend (the shipped production
+            # config). A request carrying a processor must never be sampled
+            # unmasked.
+            logits_processor=config.logits_processor,
             stop=config.stop,
         )
         yield from self.engine.stream_request(request)
@@ -192,6 +198,7 @@ class BatchedGenerationBackend(GenerationBackend):
                 frequency_penalty=config.frequency_penalty,
                 presence_penalty=config.presence_penalty,
                 logit_bias=cast(Any, config.logit_bias),
+                logits_processor=config.logits_processor,
                 stop=config.stop,
             )
             for prompt in prompts

@@ -76,6 +76,12 @@ class Sequence:
     frequency_penalty: float = 0.0
     presence_penalty: float = 0.0
     logit_bias: dict[str, float] | None = None
+    # Constrained-decoding hook (see ``llm.serving.json_grammar``). Typed
+    # loosely so this internal model never has to import torch; the batched
+    # engine applies it exactly where the eager backend does — after the
+    # additive penalties, before sampling. A request carrying one must not be
+    # silently sampled unconstrained.
+    logits_processor: Any = None
     stop: str | list[str] | None = None
 
     def __post_init__(self):
@@ -132,6 +138,11 @@ class GenerationRequest(BaseModel):
         description="OpenAI-compatible per-token additive bias. JSON keys are token ids (as strings); values are added to the affected logits before sampling.",
     )
     stream: bool = Field(False, description="Whether to use streaming output (SSE).")
+    logits_processor: Any = Field(
+        None,
+        exclude=True,
+        description="Constrained-decoding hook applied to the logits before sampling. Not a wire field: it is set by the serving layer when ``response_format`` needs a grammar mask.",
+    )
     stop: str | list[str] | None = Field(
         None,
         description="Stop sequence(s). Generation halts the moment the generated text contains any of these as a suffix; the stop string itself is excluded from the response. Accepts a single string or a list of up to 4 strings. None means no stop.",

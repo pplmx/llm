@@ -453,31 +453,57 @@ async def _responses_stream_generator(
     token_count = 0
     iterator = None
     failed = False
+    # Idle timeout per chunk. A steady stream is never cut off, but a stalled
+    # backend must not hold the inference semaphore slot forever: with
+    # ``max_concurrent_requests`` stuck, an unresponsive stream would stop the
+    # whole API from admitting new requests. ``_chat_stream_generator`` and
+    # friends apply exactly this rule; this route was written later and had
+    # neither the semaphore nor the timeout, so N concurrent streamed requests
+    # all ran simultaneously regardless of ``max_concurrent_requests`` and a
+    # stalled backend held each one indefinitely.
+    timeout_s = config.request_timeout if config is not None else 60.0
     try:
-        iterator = _sync_stream_generate(
-            prompt=prompt,
-            max_new_tokens=max_output_tokens,
-            temperature=temperature,
-            logits_processor=logits_processor,
-        )
-        # ``_drive_sync_iterator`` is an ASYNC GENERATOR wrapping the sync one (it
-        # closes the sync generator when the consumer abandons it, releasing the
-        # engine's KV slot). Awaiting it raises "'async_generator' object can't be
-        # awaited" -- it must be consumed with ``async for``.
-        async for token in _drive_sync_iterator(iterator):
-            text += token
-            token_count += _token_count(token)
-            yield _sse(
-                {
-                    "type": "response.output_text.delta",
-                    "sequence_number": sequence,
-                    "item_id": item_id,
-                    "output_index": 0,
-                    "content_index": 0,
-                    "delta": token,
-                }
-            )
-            sequence += 1
+        # The semaphore is held for the whole stream, so the configured limit
+        # caps how many generations run at once, exactly as on the other
+        # streaming routes.
+        async with inference_semaphore or _null_cm():
+            with metrics.track_inflight():
+                iterator = _sync_stream_generate(
+                    prompt=prompt,
+                    max_new_tokens=max_output_tokens,
+                    temperature=temperature,
+                    logits_processor=logits_processor,
+                )
+                # ``_drive_sync_iterator`` is an ASYNC GENERATOR wrapping the sync one (it
+                # closes the sync generator when the consumer abandons it, releasing the
+                # engine's KV slot). Awaiting it raises "'async_generator' object can't be
+                # awaited" -- it must be consumed with ``async for``.
+                async_chunks = _drive_sync_iterator(iterator)
+                while True:
+                    try:
+                        async with asyncio.timeout(timeout_s):
+                            token = await async_chunks.__anext__()
+                    except StopAsyncIteration:
+                        break
+                    except TimeoutError:
+                        # No token for the whole window: abort this stream. SSE
+                        # has already started, so the client learns about it
+                        # through the ``response.failed`` event below.
+                        failed = True
+                        break
+                    text += token
+                    token_count += _token_count(token)
+                    yield _sse(
+                        {
+                            "type": "response.output_text.delta",
+                            "sequence_number": sequence,
+                            "item_id": item_id,
+                            "output_index": 0,
+                            "content_index": 0,
+                            "delta": token,
+                        }
+                    )
+                    sequence += 1
     except TimeoutError:
         failed = True
     finally:

@@ -440,6 +440,7 @@ class ContinuousBatchingEngine:
             frequency_penalty=request.frequency_penalty,
             presence_penalty=request.presence_penalty,
             logit_bias=request.logit_bias,
+            logits_processor=request.logits_processor,
             stop=request.stop,
         )
 
@@ -922,6 +923,21 @@ class ContinuousBatchingEngine:
                     presence_penalty=seq.presence_penalty,
                     logit_bias=seq.logit_bias,
                 )
+                # Constrained decoding, applied where the eager backend applies
+                # it: after the additive penalties and before sampling, so a
+                # penalty can never resurrect a masked token. Dropping this
+                # made ``response_format`` inert on the batched backend — the
+                # shipped production config — returning unconstrained prose
+                # with a 200.
+                if seq.logits_processor is not None:
+                    # The processor's contract is ``(logits, text_so_far)``.
+                    # ``seq.output_text`` is only filled in by the emission
+                    # drain, which runs in post-compute — one step behind this
+                    # sampling loop — so the text is derived from the ids
+                    # generated so far instead, matching what the eager backend
+                    # accumulates.
+                    produced = self.tokenizer.decode(seq.generated_ids) if seq.generated_ids else ""
+                    seq_logits = seq.logits_processor(seq_logits, produced)
                 next_token_ids.append(
                     sample_next_token(
                         seq_logits,

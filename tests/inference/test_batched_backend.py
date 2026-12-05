@@ -1,5 +1,6 @@
 """Tests for BatchedGenerationBackend."""
 
+import itertools
 from unittest.mock import patch
 
 import pytest
@@ -9,7 +10,7 @@ from llm.generation.backends import BatchedGenerationBackend, GenerationConfig
 from llm.models.decoder import DecoderModel
 from llm.serving.batch_engine import ContinuousBatchingEngine
 from llm.serving.schemas import GenerationRequest
-from tests.support.tokenizers import StubTokenizer
+from tests.support.tokenizers import CharTokenizer, StubTokenizer
 
 
 @pytest.mark.quick
@@ -170,3 +171,145 @@ def test_backend_threads_client_request_id_into_engine(tiny_model, device, stub_
         next(second)
 
     list(first)  # drain — the engine's finally-reap frees the slot
+
+
+# --- constrained decoding must not be dropped on this backend ---------------
+#
+# ``EagerGenerationBackend`` forwards ``config.logits_processor``; the batched
+# one built its ``GenerationRequest`` field by field and never copied it, so
+# every structured-output request on this backend was sampled unconstrained —
+# a 200 with prose. ``configs/serve_pretrained.yaml`` ships
+# ``generation_backend: batched``, so that was the production path. The
+# ContinuousBatchingEngine had no such field at all, which is why the drop was
+# invisible: neither side had anything to disagree about.
+
+
+def _engine_with(tokenizer, device, model):
+    return ContinuousBatchingEngine(
+        model=model,
+        tokenizer=tokenizer,
+        device=device,
+        max_batch_size=2,
+    )
+
+
+@pytest.mark.quick
+def test_batched_backend_applies_the_logits_processor(tiny_model, device):
+    """A processor that pins one token must pin it through the batched path."""
+    model = tiny_model.to(device)
+    # A reversible tokenizer: ``StubTokenizer.decode`` returns one fixed
+    # character for every id list, so it cannot show WHICH token came out.
+    tokenizer = CharTokenizer()
+    engine = _engine_with(tokenizer, device, model)
+    backend = BatchedGenerationBackend(engine)
+    pinned = 3
+    calls = []
+
+    def processor(logits, text_so_far):
+        calls.append(text_so_far)
+        masked = torch.full_like(logits, float("-inf"))
+        masked[..., pinned] = logits[..., pinned]
+        return masked
+
+    output = backend.generate(
+        model=engine.model,
+        tokenizer=tokenizer,
+        prompt="hi",
+        config=GenerationConfig(max_new_tokens=4, temperature=0.0, logits_processor=processor),
+    )
+
+    assert calls, "the batched backend never invoked the logits processor"
+    # ``pinned`` is 3, which decodes to ``#`` under CharTokenizer.
+    expected = tokenizer.decode([pinned]) * 4
+    assert output.endswith(expected), f"constrained decoding was ignored: generated {output!r}, expected {expected!r}"
+
+
+@pytest.mark.quick
+def test_the_processor_sees_the_text_generated_so_far(tiny_model, device):
+    """The hook's contract is ``(logits, text_so_far)``; a processor that
+    ignores the text cannot express a grammar, so the second argument must grow."""
+    model = tiny_model.to(device)
+    tokenizer = CharTokenizer()
+    engine = _engine_with(tokenizer, device, model)
+    backend = BatchedGenerationBackend(engine)
+    seen = []
+
+    def processor(logits, text_so_far):
+        seen.append(text_so_far)
+        return logits
+
+    backend.generate(
+        model=engine.model,
+        tokenizer=tokenizer,
+        prompt="hi",
+        config=GenerationConfig(max_new_tokens=3, temperature=0.0, logits_processor=processor),
+    )
+
+    assert len(seen) == 3, f"the processor must run once per generated token, ran {len(seen)} times"
+    assert seen[0] == "", "nothing had been generated before the first step"
+    assert all(len(later) > len(earlier) for earlier, later in itertools.pairwise(seen)), (
+        f"text_so_far did not grow across steps: {seen!r}"
+    )
+
+
+@pytest.mark.quick
+def test_a_request_without_a_processor_is_unconstrained(tiny_model, device, stub_tokenizer):
+    """The default path stays exactly as it was (no accidental masking)."""
+    model = tiny_model.to(device)
+    engine = _engine_with(stub_tokenizer, device, model)
+    backend = BatchedGenerationBackend(engine)
+
+    output = backend.generate(
+        model=engine.model,
+        tokenizer=stub_tokenizer,
+        prompt="hi",
+        config=GenerationConfig(max_new_tokens=4, temperature=0.0),
+    )
+
+    assert output.startswith("hi")
+
+
+@pytest.mark.quick
+def test_the_backend_forwards_the_processor_onto_the_engine_request():
+    """The forwarding hop itself, independent of whether the engine honours it.
+
+    A sentinel engine records the ``GenerationRequest`` the backend builds, so
+    this pins the field copy directly: without it the engine receives ``None``
+    and every structured-output request on this backend is sampled
+    unconstrained. (The end-to-end tests above would still pass if the engine
+    happened to pick the processor up another way, which is why the hop itself
+    is asserted rather than only its effect.)
+    """
+    recorded: list = []
+
+    class _SentinelEngine:
+        def stream_request(self, request):
+            recorded.append(request)
+            yield ""
+
+        def batch_generate_requests(self, requests):
+            recorded.extend(requests)
+            return ["" for _ in requests]
+
+    backend = BatchedGenerationBackend(_SentinelEngine())  # type: ignore[arg-type]
+    sentinel = lambda logits, text: logits  # noqa: E731 - a marker object, not a real processor
+
+    list(
+        backend.stream(
+            model=None,  # type: ignore[arg-type] - the sentinel engine never forwards to a model
+            tokenizer=None,  # type: ignore[arg-type]
+            prompt="hi",
+            config=GenerationConfig(max_new_tokens=2, temperature=0.0, logits_processor=sentinel),
+        )
+    )
+    backend.batch_generate(
+        model=None,  # type: ignore[arg-type]
+        tokenizer=None,  # type: ignore[arg-type]
+        prompts=["a", "b"],
+        config=GenerationConfig(max_new_tokens=2, temperature=0.0, logits_processor=sentinel),
+    )
+
+    assert len(recorded) == 3, "the backend did not reach the engine for every request"
+    assert all(request.logits_processor is sentinel for request in recorded), (
+        "the batched backend dropped config.logits_processor; the eager backend forwards it"
+    )
