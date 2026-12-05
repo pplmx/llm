@@ -96,9 +96,18 @@ def inspect_ckpt_cmd(
         "--diff",
         help="Also report architecture fields that differ from this checkpoint; exit 2 on any mismatch.",
     ),
+    all_checkpoints: bool = typer.Option(
+        False, "--all", "-a", help="List every checkpoint in a directory instead of reporting one."
+    ),
 ) -> None:
     """Read checkpoint metadata without loading the weights."""
-    inspect_ckpt.main(target=target, json_output=json_output, verbose=verbose, diff_against=diff_against)
+    inspect_ckpt.main(
+        target=target,
+        json_output=json_output,
+        verbose=verbose,
+        diff_against=diff_against,
+        all_checkpoints=all_checkpoints,
+    )
 
 
 if __name__ == "__main__":

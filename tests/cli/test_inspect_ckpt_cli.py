@@ -291,3 +291,74 @@ def test_no_assertion_matches_a_word_that_is_also_in_the_test_name():
             hazards.append(f"line {node.lineno}: {needle!r} could match the fixture path")
 
     assert not hazards, "assertions satisfiable by the fixture path:\n  " + "\n  ".join(hazards)
+
+
+# --- listing every snapshot in a directory ----------------------------------
+#
+# A training directory holds one trio per snapshot (latest / best / epoch_<N>),
+# so reporting the directory as a single checkpoint hides exactly what an
+# operator opened it to see.
+
+
+def test_all_lists_every_snapshot_in_the_directory(ckpt_dir: Path):
+    result = _run(str(ckpt_dir), "--all")
+
+    assert result.exit_code == 0, result.output
+    for name in ("latest", "best", "epoch_1", "epoch_2"):
+        assert name in result.output, f"{name} missing from the listing:\n{result.output}"
+
+
+def test_all_sorts_latest_and_best_first_then_epochs_by_number():
+    """``epoch_10`` must follow ``epoch_9``; a lexicographic sort puts it first."""
+    from llm.cli.inspect_ckpt import _sort_key
+
+    rows = [
+        {"checkpoint": "epoch_10", "epoch": 9},
+        {"checkpoint": "epoch_9", "epoch": 8},
+        {"checkpoint": "latest", "epoch": 9},
+        {"checkpoint": "best", "epoch": 7},
+    ]
+    ordered = [row["checkpoint"] for row in sorted(rows, key=_sort_key)]
+
+    assert ordered == ["latest", "best", "epoch_9", "epoch_10"]
+
+
+def test_all_json_returns_one_object_per_snapshot(ckpt_dir: Path):
+    result = _run(str(ckpt_dir), "--all", "--json")
+
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.output)
+    assert [entry["checkpoint"] for entry in payload[:2]] == ["latest", "best"]
+    assert all("epoch" in entry for entry in payload)
+
+
+def test_all_reports_a_corrupt_snapshot_without_hiding_the_others(ckpt_dir: Path):
+    """One unreadable snapshot is exactly when the listing matters most."""
+    (ckpt_dir / "epoch_2.meta.json").write_text("{broken")
+
+    result = _run(str(ckpt_dir), "--all")
+
+    assert result.exit_code == 0, result.output
+    assert "latest" in result.output
+    assert "unavailable" in result.output, f"the corrupt snapshot was silently skipped:\n{result.output}"
+
+
+def test_all_on_a_file_is_refused(ckpt_dir: Path):
+    result = _run(str(ckpt_dir / "latest"), "--all")
+
+    assert result.exit_code == 1
+    assert "needs a directory" in result.output
+
+
+def test_all_and_diff_are_mutually_exclusive(ckpt_dir: Path):
+    result = _run(str(ckpt_dir), "--all", "--diff", str(ckpt_dir / "latest"))
+
+    assert result.exit_code == 1
+    assert "mutually exclusive" in result.output
+
+
+def test_all_on_an_empty_directory_reports_it(tmp_path: Path):
+    result = _run(str(tmp_path), "--all")
+
+    assert result.exit_code == 1
+    assert "no checkpoint metadata" in result.output

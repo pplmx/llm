@@ -127,6 +127,61 @@ def render(info: dict[str, Any], *, verbose: bool = False) -> str:
     return "\n".join(lines)
 
 
+def _sort_key(info: dict[str, Any]) -> tuple[int, int, str]:
+    """Order checkpoints ``latest``, ``best``, then ``epoch_<N>`` ascending.
+
+    ``epoch_<N>`` snapshots sort by their real epoch number rather than
+    lexicographically (``epoch_10`` must follow ``epoch_9``); the two named
+    stems lead because that is the order an operator reads them in.
+    """
+    name = str(info.get("checkpoint", ""))
+    named = {"latest": 0, "best": 1}
+    if name in named:
+        return (0, named[name], name)
+    epoch = info.get("epoch")
+    return (1, epoch if isinstance(epoch, int) else 1 << 30, name)
+
+
+def list_checkpoints(directory: Path) -> list[dict[str, Any]]:
+    """Describe every checkpoint trio in ``directory``.
+
+    A training directory holds one trio per snapshot (``latest``, ``best`` and
+    the retained ``epoch_<N>``), so reporting a directory as a single
+    checkpoint hides the thing an operator opened it to see: which versions are
+    on disk and how they differ. Entries that cannot be read are reported with
+    ``error`` set instead of aborting the listing — one corrupt snapshot must
+    not hide the others, which is exactly when the listing matters most.
+    """
+    described: list[dict[str, Any]] = []
+    for meta_path in sorted(directory.glob(f"*{META_SUFFIX}")):
+        try:
+            described.append(describe_checkpoint(meta_path))
+        except ValueError as exc:
+            described.append(
+                {"checkpoint": meta_path.name[: -len(META_SUFFIX)], "path": str(meta_path), "error": str(exc)}
+            )
+    described.sort(key=_sort_key)
+    return described
+
+
+def render_list(checkpoints: list[dict[str, Any]]) -> str:
+    """Render a directory listing as one aligned row per checkpoint."""
+    header = f"{'checkpoint':<16}{'epoch':>7}{'loss':>12}{'best loss':>12}  {'llm version':<10}"
+    lines = [header, "-" * len(header)]
+    for info in checkpoints:
+        if "error" in info:
+            lines.append(f"{info['checkpoint']:<16}{'--':>7}{'--':>12}{'--':>12}  unavailable ({info['error']})")
+            continue
+        lines.append(
+            f"{info['checkpoint']:<16}"
+            f"{_format_value(info['epoch']):>7}"
+            f"{_format_value(info['loss']):>12}"
+            f"{_format_value(info['best_loss']):>12}  "
+            f"{info['llm_version'] or 'unstamped':<10}"
+        )
+    return "\n".join(lines)
+
+
 def _json_safe(info: dict[str, Any]) -> dict[str, Any]:
     return dict(info)
 
@@ -140,8 +195,31 @@ def main(
         "--diff",
         help="Also report architecture fields that differ from this checkpoint (a resume compatibility check).",
     ),
+    all_checkpoints: bool = typer.Option(
+        False,
+        "--all",
+        "-a",
+        help="List every checkpoint in a directory instead of reporting one.",
+    ),
 ) -> None:
     """Read checkpoint metadata without loading the weights."""
+    if all_checkpoints:
+        if not target.is_dir():
+            typer.echo(f"error: --all needs a directory, got {target}", err=True)
+            raise typer.Exit(code=1)
+        if diff_against is not None:
+            typer.echo("error: --all and --diff are mutually exclusive", err=True)
+            raise typer.Exit(code=1)
+        checkpoints = list_checkpoints(target)
+        if not checkpoints:
+            typer.echo(f"error: no checkpoint metadata under {target}", err=True)
+            raise typer.Exit(code=1)
+        if json_output:
+            typer.echo(json.dumps(checkpoints, indent=2, sort_keys=True, default=str))
+        else:
+            typer.echo(render_list(checkpoints))
+        return
+
     meta_path = _resolve_meta_path(target)
 
     try:

@@ -14,6 +14,7 @@ tags:
 | `llm serve`        | OpenAI 兼容推理服务                              |
 | `llm quantize`     | GPTQ / FP8 量化                                  |
 | `llm migrate-ckpt` | 旧版 checkpoint 迁移到 v2 split 布局             |
+| `llm inspect-ckpt` | 只读检查点元数据（不加载权重）                   |
 | `llm prune`        | 权重剪枝（稀疏化模型 Linear 权重）               |
 | `llm decompose`    | 低秩分解（SVD U-V 因子化 Linear 权重）           |
 
@@ -369,6 +370,56 @@ llm migrate-ckpt checkpoints/epoch_5 --verify --in-place
 # 只预览会做什么
 llm migrate-ckpt checkpoints/epoch_5 --dry-run
 ```
+
+---
+
+## llm inspect-ckpt
+
+只读一个检查点的元数据：哪个版本写的、训练到第几个 epoch、损失多少、
+架构配置是什么。**只读 `meta.json`，不加载权重** —— 这正是 v2 split 布局存在的理由
+（见 [ADR-006](../adr/006-checkpoint-format-unification.md)），一个 5 GB 的检查点
+在毫秒级就能检查完。
+
+### 用法
+
+```bash
+llm inspect-ckpt [OPTIONS] {target}
+```
+
+`target` 可以是任一形式：stem（`checkpoints/epoch_5`）、三件套中的任一文件
+（`.meta.json` / `.safetensors` / `.extra_state.pt`），或目录（优先 `latest`）。
+
+### 参数
+
+| 参数               | 说明                                                                |
+| ------------------ | ------------------------------------------------------------------- |
+| `--json`           | 机器可读输出（每个检查点一个对象）                                  |
+| `--verbose` / `-v` | `model config` 的每个字段单独一行                                   |
+| `--diff`           | 与另一个检查点比较架构字段（resume 兼容性检查）；任一不一致退出码 2 |
+| `--all` / `-a`     | 列出目录里的**全部**检查点，而不是只报一个                          |
+
+### 示例
+
+```bash
+# 看 latest 是什么
+llm inspect-ckpt checkpoints/
+
+# 列出目录里所有快照（latest / best / epoch_<N>，按 epoch 数字排序）
+llm inspect-ckpt checkpoints/ --all
+
+# 两个检查点能不能互相 resume
+llm inspect-ckpt checkpoints/epoch_5 --diff checkpoints/epoch_6
+
+# 脚本里消费
+llm inspect-ckpt checkpoints/ --all --json | jq '.[] | select(.loss < 1.0)'
+```
+
+`--diff` 用的是 `CheckpointManager` 在 resume 时施加的同一套比较
+（`_model_config_mismatches`），所以能在**开跑之前**就知道这次 resume 会被拒绝，
+而不是等到跑了半小时才收到错误。
+
+版本戳缺失（该检查点写于 `llm_version` 记录功能之前）会显示为 `unstamped`，
+而不是猜一个版本号。
 
 ---
 
