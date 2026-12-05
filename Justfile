@@ -55,9 +55,14 @@ sync-full:
 build:
     uv build
 
-# Run the CPU gate twice and diff PER-TEST outcomes (a count can hide a swap).
+# Diff two CPU-gate runs per-test (a count can hide a swap).
 determinism:
     #!/usr/bin/env bash
+    # Scope: ORDER and RNG effects -- a test that passes alone and fails after
+    # others only changes outcome when the order differs, which two identical
+    # runs pin. A test that fails only under HOST LOAD is a different class and
+    # does not show up here; guard those by pinning delays above jitter, or by
+    # asserting a wide bound rather than a tight one.
     set -euo pipefail
     MARK='not heavy and not e2e and not gpu and not multi_gpu and not full_cluster and not need_gpu'
     echo ">>> run 1"
