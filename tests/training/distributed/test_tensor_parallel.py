@@ -43,7 +43,18 @@ from tests.support.devices import all_gpu_devices
 # test_pipeline_parallel.py); excluded from the per-push CPU gate.
 pytestmark = pytest.mark.heavy
 
-TP_MIN_FREE_BYTES = 1 * 1024**3
+#: Free VRAM each rank needs before a multi-rank TP+DP spawn is attempted.
+#:
+#: 1 GiB was too low to be a gate: a host whose 80 GB cards each had ~2.7 GB
+#: free passed the check, the spawn started, and every rank then died with
+#: ``Cuda failure 2 'out of memory'`` — a crash instead of the clean skip this
+#: gate exists to produce. Measured on such a host, the four-GPU parity and
+#: wrap-roundtrip tests and the six-GPU wide-grid test all failed this way
+#: while the eight-GPU test (which already passed 16 GiB explicitly) skipped
+#: correctly. The eight-GPU rationale applies to every multi-rank spawn here:
+#: this is an environment gate, not a correctness guard, and a fresh box has
+#: far more than 16 GiB free per device.
+TP_MIN_FREE_BYTES = 16 * 1024**3
 # Generous-but-bounded: on a shared box hosting another GPU workload the
 # multi-rank NCCL rendezvous can take minutes (4-GPU wrap timed out at 180s
 # under load once; instant in isolation). A true deadlock still trips these.
@@ -861,7 +872,7 @@ def test_tp_dp_2d_parity_square_grid_eight_gpu():
     well over this threshold, so the test runs there and skips on a depleted
     one — an environment gate, not a correctness guard.
     """
-    _run_parity_2d(8, tp_size=4, min_free_bytes=16 * 1024**3)
+    _run_parity_2d(8, tp_size=4)
 
 
 @pytest.mark.need_gpu(6)
