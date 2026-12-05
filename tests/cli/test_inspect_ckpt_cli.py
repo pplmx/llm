@@ -367,3 +367,40 @@ def test_all_on_an_empty_directory_reports_it(tmp_path: Path):
 
     assert result.exit_code == 1
     assert "no checkpoint metadata" in result.output
+
+
+def test_diff_uses_the_same_legacy_sidecar_semantics_as_a_resume(ckpt_dir: Path):
+    """``--diff`` must inherit the rule a resume applies, including how an
+    absent field is read.
+
+    A checkpoint written before ``scale_embeddings`` existed carries no such
+    key; the resume guard reads that as the default in force when the field was
+    introduced (``True``). If ``--diff`` instead treated the absence as "no
+    opinion", it would report these two checkpoints as compatible while a real
+    resume refused them — the pre-flight check would be less strict than the
+    thing it exists to predict.
+    """
+    import json
+
+    from llm.checkpoint.format import _model_config_mismatches
+
+    old_sidecar = {"vocab_size": 64, "hidden_size": 32, "num_layers": 2, "num_heads": 4, "max_seq_len": 32}
+    new_sidecar = {**old_sidecar, "scale_embeddings": False}
+
+    (ckpt_dir / "old.meta.json").write_text(
+        json.dumps({"format_version": "2.0", "epoch": 0, "model_config": old_sidecar})
+    )
+    (ckpt_dir / "new.meta.json").write_text(
+        json.dumps({"format_version": "2.0", "epoch": 1, "model_config": new_sidecar})
+    )
+
+    result = _run(str(ckpt_dir / "old"), "--diff", str(ckpt_dir / "new"))
+
+    assert result.exit_code == 2, result.output
+    assert "scale_embeddings" in result.output
+
+    # It is the resume guard's own verdict: the field the guard flags is the
+    # field the pre-flight check printed, so the two cannot drift apart.
+    guard = _model_config_mismatches(new_sidecar, old_sidecar)
+    assert "scale_embeddings" in guard
+    assert sorted(guard) == ["scale_embeddings"]
