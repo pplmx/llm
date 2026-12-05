@@ -153,7 +153,18 @@ class TrainingEngine:
         TensorBoard/LRScheduler x-indices duplicate across the resume
         boundary (deep-dive).
         """
-        state: dict[str, Any] = {"engine.global_step": self.global_step}
+        state: dict[str, Any] = {
+            "engine.global_step": self.global_step,
+            # ``batches_seen`` is the x index for every ``Batch/*`` scalar
+            # (``callbacks.py``), and it advances per MICRO-batch. Not
+            # persisting it made a resumed run restart the batch curve at 0, so
+            # the pre-resume points were overwritten in TensorBoard — the chart
+            # unusable for exactly the long runs resume exists for. Measured:
+            # run 1 wrote x = 1..5, then a resumed run re-wrote x = 1..5 over
+            # them. ``global_step``, the periodic-eval counter and the
+            # early-stopping counter are all persisted; this one was missed.
+            "engine.batches_seen": getattr(self, "batches_seen", 0),
+        }
         # QAT wraps every target Linear in ``FakeQuantLinear`` whose ``bits``
         # live on the MODULE, not in the state dict — so a resume with a
         # different ``qat_bits`` loads cleanly and then computes something else
@@ -222,6 +233,12 @@ class TrainingEngine:
         restored = state.get("engine.global_step")
         if restored is not None:
             self.global_step = int(restored)
+
+        # Continue the batch curve where it stopped. A checkpoint written before
+        # this key existed keeps 0 — the old behaviour, not an error.
+        restored_batches = state.get("engine.batches_seen")
+        if restored_batches is not None:
+            self.batches_seen = int(restored_batches)
 
         # Continue the saved random stream instead of replaying it. A checkpoint
         # written before this key existed simply has none, and the run keeps the

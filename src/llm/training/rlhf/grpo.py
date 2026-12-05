@@ -70,6 +70,19 @@ class GRPOLoss(nn.Module):
         ratio = torch.exp(log_probs - old_log_probs)
         clipped = torch.clamp(ratio, 1.0 - self.clip_eps, 1.0 + self.clip_eps)
         adv = advantages.detach().unsqueeze(-1)  # [B, 1]
-        surrogate = (torch.min(ratio, clipped) * adv).mean()
+        # The ``min`` MUST be taken after multiplying by the advantage, as in
+        # the PPO/GRPO objective ``min(r*A, clip(r, 1-eps, 1+eps)*A)``.
+        # ``clipped`` is already bounded on both sides, so the previous
+        # ``min(ratio, clipped) * adv`` reduced to ``min(ratio, 1+eps) * adv``:
+        # the LOWER clip bound never applied. ``min`` and ``*A`` do not commute
+        # for ``A < 0``, so every negative-advantage token was optimised
+        # against a different objective than the one intended — measured with
+        # eps=0.2, ``A=-1, r=0.3`` gave -0.3 where the objective is -0.8, and
+        # ``A=-1, r=5.0`` gave -1.2 where it is -5.0. On a mixed-sign batch the
+        # loss was 100% off its reference. This repo's own
+        # ``PPOTrainer`` already writes ``max(-A*r, -A*clip(r))``, which is
+        # algebraically this expression, so PPO and GRPO disagreed on the core
+        # RLHF objective.
+        surrogate = torch.min(ratio * adv, clipped * adv).mean()
         penalty = self.kl_beta * self._kl(ref_log_probs, log_probs)
         return -surrogate + penalty

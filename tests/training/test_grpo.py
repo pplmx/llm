@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 import pytest
 import torch
 import torch.nn.functional as functional
@@ -67,19 +69,57 @@ def test_grpo_loss_zero_kl_and_clip_boundaries():
     assert torch.allclose(out, -adv.mean(), atol=1e-5)
 
 
-def test_grpo_loss_ratio_clipping_limits_negative_effect():
+def test_grpo_loss_clips_each_side_after_multiplying_by_the_advantage():
+    """The clipped surrogate is ``min(r*A, clip(r)*A)``, not ``min(r, clip(r))*A``.
+
+    The earlier version of this test asserted the second expression, building
+    its expected value from the same wrong formula as the implementation — so
+    it pinned the bug instead of catching it. ``clipped`` is bounded on both
+    sides, which made ``min(ratio, clipped)`` reduce to ``min(ratio, 1+eps)``:
+    the LOWER bound never applied, so a negative-advantage token was pushed
+    away only until the ratio reached the floor. ``min`` and ``*A`` do not
+    commute for ``A < 0``, and this batch — a negative advantage with a ratio
+    far outside the band — is exactly where they disagree.
+    """
     from llm.training.rlhf.grpo import GRPOLoss
 
-    # A big ratio with a NEGATIVE advantage is clipped to (1 - eps), so the
-    # surrogate stays bounded (no extreme negative push from one token).
-    loss = GRPOLoss(clip_eps=0.2, kl_beta=0.0)
+    eps = 0.2
+    loss = GRPOLoss(clip_eps=eps, kl_beta=0.0)
     cur = torch.tensor([[5.0, 5.0]])
-    old = torch.tensor([[-5.0, -5.0]])  # ratio = e^10 huge
+    old = torch.tensor([[-5.0, -5.0]])  # ratio = e^10, far above 1 + eps
     ref = torch.zeros_like(cur)
     adv = torch.tensor([-1.0])
-    clipped_surrogate = -torch.clamp(torch.exp(cur - old), 0.8, 1.2).mean() * adv
-    grpo_loss = loss(cur, old, ref, adv)
-    assert grpo_loss == pytest.approx(clipped_surrogate.item(), abs=1e-4)
+
+    ratio = torch.exp(cur - old)
+    clipped = torch.clamp(ratio, 1.0 - eps, 1.0 + eps)
+    correct_surrogate = torch.min(ratio * adv.unsqueeze(-1), clipped * adv.unsqueeze(-1)).mean()
+
+    assert loss(cur, old, ref, adv) == pytest.approx((-correct_surrogate).item(), abs=1e-4)
+    # The distinction is not academic: the two formulas differ by 4x here.
+    wrong_surrogate = (torch.min(ratio, clipped) * adv.unsqueeze(-1)).mean()
+    assert (-correct_surrogate).item() != pytest.approx((-wrong_surrogate).item(), abs=1e-3)
+
+
+@pytest.mark.parametrize(
+    ("advantage", "ratio_value"),
+    [(-1.0, 0.3), (-1.0, 0.5), (-1.0, 2.0), (-1.0, 5.0), (1.0, 0.3), (1.0, 5.0)],
+)
+def test_grpo_loss_matches_the_clipped_objective_across_the_band(advantage: float, ratio_value: float):
+    """Every (sign, side-of-band) combination, against the paper's expression."""
+    from llm.training.rlhf.grpo import GRPOLoss
+
+    eps = 0.2
+    loss = GRPOLoss(clip_eps=eps, kl_beta=0.0)
+    cur = torch.full((1, 1), math.log(ratio_value))
+    old = torch.zeros(1, 1)
+    ref = torch.zeros(1, 1)
+    adv = torch.tensor([advantage])
+
+    ratio = torch.exp(cur - old)
+    clipped = torch.clamp(ratio, 1.0 - eps, 1.0 + eps)
+    expected = -(torch.min(ratio * adv.unsqueeze(-1), clipped * adv.unsqueeze(-1)).mean())
+
+    assert loss(cur, old, ref, adv) == pytest.approx(expected.item(), abs=1e-5)
 
 
 def test_grpo_kl_penalty_matches_hand_computed_k3():
