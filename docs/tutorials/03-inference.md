@@ -40,8 +40,8 @@ uv run llm serve
 启动日志包含一条结构化 `server_config` 行（机器可读的运维元数据 —— model class / 参数量 / dtype / device / attention impl / api_key_set 等）：
 
 ```json
-{"event": "server_config", "model_class": "DecoderModel", "param_count_total": 113125,
- "param_count_trainable": 113125, "dtype": "torch.float32", "device": "cpu",
+{"event": "server_config", "model_class": "DecoderModel", "param_count_total": <N>,
+ "param_count_trainable": <N>, "dtype": "torch.float32", "device": "<auto>",
  "max_seq_len": 128, "attn_impl": "mha", "mlp_impl": "mlp",
  "generation_backend": "eager", "enable_prefix_cache": false,
  "use_paged_attention": false, "api_key_set": false}
@@ -397,7 +397,7 @@ rate(llm_request_duration_seconds_count{status!="200"}[5m])
 ```json
 {"asctime": "2026-07-20 20:13:35,752", "levelname": "INFO", "name": "root",
  "message": "server_config", "event": "server_config",
- "model_class": "DecoderModel", "param_count_total": 113125, ...}
+ "model_class": "DecoderModel", "param_count_total": <N>, ...}
 ```
 
 每条请求都带 `request_id`（`X-Request-ID` middleware 生成）：

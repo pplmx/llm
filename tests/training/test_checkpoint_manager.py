@@ -847,3 +847,85 @@ def test_a_checkpoint_written_without_the_stamp_reports_unstamped(checkpoint_man
     checkpoint_manager.load_checkpoint(nn.Linear(4, 4), None, None, None, device=DEFAULT_DEVICE)
 
     assert checkpoint_manager.loaded_llm_version is None
+
+
+# --- every model-defining ModelConfig field must be guarded ----------------
+#
+# `test_every_compat_field_declares_how_absence_is_read` only checked that
+# compat -> legacy is total; a NEW ModelConfig field could still be added
+# without entering the guard. That is how `attn_sparse` was missed: dense ->
+# sparse resumed silently, and the same weights compute different logits
+# (measured max|Δ| 0.1516, different argmax) because sparse attention leaves
+# every tensor shape identical.
+
+
+def test_every_model_config_field_is_either_guarded_or_deliberately_excluded():
+    """The guard must cover the architecture fields, from the source of truth.
+
+    The direction that matters is ``ModelConfig.model_fields`` → compat list: a
+    field added to the config without being added here is a silent resume hole.
+    ``dropout`` is the one legitimate exclusion — it changes no function at
+    inference and users routinely tune it between runs.
+    """
+    from llm.checkpoint.format import _CONFIG_COMPAT_FIELDS
+    from llm.models.config import ModelConfig
+
+    excluded = {"dropout"}
+    unguarded = set(ModelConfig.model_fields) - set(_CONFIG_COMPAT_FIELDS) - excluded
+
+    assert not unguarded, f"these architecture-defining fields are not compared on resume: {sorted(unguarded)}"
+
+
+def test_a_dense_to_sparse_resume_is_refused():
+    """`attn_sparse` changes attention without changing a single tensor shape."""
+    from llm.checkpoint.format import _model_config_mismatches
+    from llm.models.config import ModelConfig
+
+    dense = ModelConfig(vocab_size=64, hidden_size=32, num_layers=2, num_heads=4).model_dump()
+    sparse = {
+        **dense,
+        "attn_sparse": {"kind": "longformer", "window_size": 2, "dilation": 2, "num_global": 1},
+    }
+
+    mismatches = _model_config_mismatches(sparse, dense)
+
+    assert "attn_sparse" in mismatches
+
+
+def test_window_size_and_norm_eps_survive_the_config_sidecar():
+    """Both were DecoderModel constructor args with no ModelConfig field, so a
+    training checkpoint could not record them and serving rebuilt a different
+    function over identical weights (measured max|Δ| 0.129)."""
+    from llm.models.config import ModelConfig
+    from llm.runtime.model_factory import decoder_kwargs_from_config
+
+    config = ModelConfig(vocab_size=64, hidden_size=32, num_layers=2, num_heads=4, window_size=4, norm_eps=1e-6)
+
+    kwargs = decoder_kwargs_from_config(config)
+
+    assert kwargs["window_size"] == 4
+    assert kwargs["norm_eps"] == 1e-6
+    # And the sidecar round trip preserves them.
+    restored = ModelConfig.model_validate(config.model_dump())
+    assert (restored.window_size, restored.norm_eps) == (4, 1e-6)
+
+
+def test_the_mapped_kwargs_cover_the_decoder_constructor():
+    """A new DecoderModel argument must not be silently unmapped again.
+
+    The exceptions are runtime parameters (device / dtype), a training strategy
+    (gradient_checkpointing) and caller conventions the model receives per
+    forward (is_causal / padding_idx) — none of which is model state.
+    """
+    import inspect
+
+    from llm.models.config import ModelConfig
+    from llm.models.decoder import DecoderModel
+    from llm.runtime.model_factory import decoder_kwargs_from_config
+
+    not_state = {"device", "dtype", "gradient_checkpointing", "is_causal", "padding_idx"}
+    constructor = set(inspect.signature(DecoderModel.__init__).parameters) - {"self"}
+    mapped = set(decoder_kwargs_from_config(ModelConfig(vocab_size=8, hidden_size=8, num_layers=1, num_heads=1)))
+
+    unmapped = constructor - mapped - not_state
+    assert not unmapped, f"DecoderModel arguments with no ModelConfig field: {sorted(unmapped)}"

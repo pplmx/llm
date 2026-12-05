@@ -196,3 +196,51 @@ class TestUnsupportedChatKnobs:
         message = str(excinfo.value)
         for name in ("n", "seed", "tools"):
             assert name in message, f"{name} missing from: {message}"
+
+
+# --- an unsupported parameter is refused whatever its value ----------------
+#
+# The shared guard used one predicate, ``value is not None and value != 1``, for
+# both ``n`` and ``seed``. That is right for ``n`` — n=1 is what the server
+# already does — but wrong for ``seed``, where 1 is an ordinary value. Measured:
+# ``seed=1`` was accepted (200, silently ignored) while ``seed=2`` was refused
+# (422), contradicting both the guard's docstring and the tutorial's promise
+# that passing an unsupported parameter yields 422 rather than being ignored.
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2, 42, 12345])
+def test_every_seed_is_refused_on_a_chat_request(seed: int):
+    from pydantic import ValidationError
+
+    from llm.serving.schemas import ChatCompletionRequest, ChatMessage
+
+    with pytest.raises(ValidationError, match="seed"):
+        ChatCompletionRequest(messages=[ChatMessage(role="user", content="hi")], seed=seed)
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2, 42])
+def test_every_seed_is_refused_on_a_completion_request(seed: int):
+    from pydantic import ValidationError
+
+    from llm.serving.schemas import CompletionRequest
+
+    with pytest.raises(ValidationError, match="seed"):
+        CompletionRequest(prompt="hi", seed=seed)
+
+
+def test_n_equal_to_one_is_still_accepted_because_it_is_the_default():
+    """The other half of the split: ``n=1`` asks for what the server does."""
+    from llm.serving.schemas import ChatCompletionRequest, ChatMessage
+
+    request = ChatCompletionRequest(messages=[ChatMessage(role="user", content="hi")], n=1)
+
+    assert request.n == 1
+
+
+def test_n_above_one_is_refused():
+    from pydantic import ValidationError
+
+    from llm.serving.schemas import ChatCompletionRequest, ChatMessage
+
+    with pytest.raises(ValidationError, match="n"):
+        ChatCompletionRequest(messages=[ChatMessage(role="user", content="hi")], n=2)

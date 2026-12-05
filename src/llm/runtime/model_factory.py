@@ -113,6 +113,8 @@ def decoder_kwargs_from_config(config: ModelConfig, **overrides: Any) -> dict[st
         "use_rope": config.use_rope,
         "rope_theta": config.rope_theta,
         "use_alibi": config.use_alibi,
+        "window_size": config.window_size,
+        "norm_eps": config.norm_eps,
         "scale_embeddings": config.scale_embeddings,
         "attn_sparse": config.attn_sparse,
     }

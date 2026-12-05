@@ -275,12 +275,15 @@ The line is emitted once via `_log_server_config` in `src/llm/serving/api.py`,
 keyed on `event="server_config"` so it is greppable and Prometheus-style
 log shippers can route on it without parsing free-form text.
 
-Example (CPU dummy model, no API key):
+Example (dummy model, no API key). The counts and the device depend on the
+model and the host, so they are shown as placeholders rather than as numbers —
+`param_count_total` scales with `vocab_size`, and `device` is whatever `auto`
+resolved to:
 
 ```json
 {"event": "server_config", "model_class": "DecoderModel",
- "param_count_total": 113125, "param_count_trainable": 113125,
- "dtype": "torch.float32", "device": "cpu",
+ "param_count_total": <N>, "param_count_trainable": <N>,
+ "dtype": "torch.float32", "device": "<cuda:0 | cpu>",
  "max_seq_len": 128, "attn_impl": "mha", "mlp_impl": "mlp",
  "generation_backend": "eager", "enable_prefix_cache": false,
  "use_paged_attention": false, "api_key_set": false}

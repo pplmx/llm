@@ -400,12 +400,18 @@ class ChatCompletionRequest(BaseModel):
         the client asked for — the client has no way to notice. Answering with a
         4xx that names the field is the honest contract.
         """
+        # ``n=1`` is what the server already does, so it is accepted; ``seed`` has
+        # no such neutral value — every seed is an ordinary request the server
+        # does not implement, so the predicate differs per field. Sharing one
+        # ``value != 1`` test meant ``seed=1`` was silently accepted (200) while
+        # ``seed=2`` was refused (422): the same field treated differently
+        # according to its number.
         unsupported = {
-            "n": self.n,
+            "n": self.n if self.n is not None and self.n != 1 else None,
             "seed": self.seed,
             "tools": self.tools,
         }
-        requested = [name for name, value in unsupported.items() if value is not None and value != 1]
+        requested = [name for name, value in unsupported.items() if value is not None]
         if requested:
             raise ValueError(
                 f"unsupported chat-completion parameter(s): {', '.join(sorted(requested))}. "
@@ -500,11 +506,13 @@ class CompletionRequest(BaseModel):
         ``n=1`` is the OpenAI default and means "one completion", which is
         exactly what this server does, so it is accepted.
         """
+        # Same split as the chat request: ``n=1`` is the server's own behaviour,
+        # but every ``seed`` is unsupported.
         unsupported = {
-            "n": self.n,
+            "n": self.n if self.n is not None and self.n != 1 else None,
             "seed": self.seed,
         }
-        requested = [name for name, value in unsupported.items() if value is not None and value != 1]
+        requested = [name for name, value in unsupported.items() if value is not None]
         if requested:
             raise ValueError(
                 f"unsupported completion parameter(s): {', '.join(sorted(requested))}. "

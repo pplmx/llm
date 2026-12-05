@@ -96,7 +96,36 @@ class ModelConfig(BaseModel):
     # longformer / bigbird); remaining keys are that builder's params. When set a
     # caller can build the mask via
     # ``llm.core.attn.sparse.build_config_attention_mask``.
-    attn_sparse: dict[str, Any] | None = Field(None, description="Optional sparse attention scheme config")
+    attn_sparse: dict[str, Any] | None = Field(
+        None,
+        description=(
+            "Optional sparse attention scheme config. Model-defining: it changes attention while "
+            "leaving every tensor shape identical, so it must persist into the checkpoint sidecar and "
+            "be compared on resume."
+        ),
+    )
+
+    # Sliding-window attention (Mistral-style). A DecoderModel constructor
+    # argument that had no ModelConfig field, so a training checkpoint could not
+    # carry it: the sidecar is ``config.model.model_dump()``, which simply could
+    # not express it. Serving then rebuilt full-context attention over the same
+    # weights — measured max|logit delta| 0.129 with no error, because the shapes
+    # match. ``hf_loader`` already persists the key, so only the training path
+    # was lossy.
+    window_size: int | None = Field(
+        None,
+        ge=1,
+        description="Sliding-window size for attention; None means full context.",
+    )
+
+    # The norm epsilon is likewise a constructor argument with no ModelConfig
+    # field. It changes the normalization function without changing any shape,
+    # so a rebuilt model with the wrong eps is silently a different function.
+    norm_eps: float = Field(
+        1e-5,
+        gt=0.0,
+        description="Epsilon for the normalization layers (LayerNorm / RMSNorm).",
+    )
 
     @model_validator(mode="after")
     def check_consistency(self) -> ModelConfig:

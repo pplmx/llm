@@ -156,6 +156,11 @@ _CONFIG_COMPAT_FIELDS: tuple[str, ...] = (
     # different model from the resumed weights.
     "use_alibi",
     "scale_embeddings",
+    # Sparse/streaming attention scheme, plus the two constructor arguments
+    # that had no ModelConfig field to persist them.
+    "attn_sparse",
+    "window_size",
+    "norm_eps",
 )
 
 
@@ -201,6 +206,9 @@ _LEGACY_VALUE_FOR_ABSENT_FIELD: dict[str, Any] = {
     "rope_theta": 10000.0,
     "use_alibi": False,
     "scale_embeddings": True,
+    "attn_sparse": None,
+    "window_size": None,
+    "norm_eps": 1e-5,
 }
 
 
