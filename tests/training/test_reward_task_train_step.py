@@ -9,6 +9,7 @@ the WORSE answer while every integration test still ran.
 
 from __future__ import annotations
 
+import pytest
 import torch
 from torch.nn import functional as functional
 
@@ -77,3 +78,74 @@ def test_train_step_loss_is_symmetric_under_swapping_the_pair():
     assert not torch.isclose(forward_loss, swapped_loss), (
         "the loss is unchanged when the pair is inverted, so the margin has no sign"
     )
+
+
+# --- the scheduler built for the reward model ------------------------------
+
+
+def _task_with_scheduler(scheduler_type: str, *, epochs: int = 6, warmup: int = 2):
+    from llm.training.core.config import Config
+
+    config = Config()
+    config.training.scheduler_type = scheduler_type
+    config.training.epochs = epochs
+    config.training.warmup_epochs = warmup
+    config.training.lr = 1e-3
+    task = RewardTask.__new__(RewardTask)
+    task.config = config
+    return task
+
+
+@pytest.mark.parametrize("scheduler_type", ["step", "cosine", "plateau"])
+def test_build_scheduler_honours_each_advertised_type(scheduler_type):
+    """Every advertised ``scheduler_type`` must return a real scheduler.
+
+    A config that names a scheduler but builds none trains at a constant LR with
+    nothing in the logs to say so — the failure this file's plateau branch was
+    written for.
+    """
+    task = _task_with_scheduler(scheduler_type)
+    optimizer = torch.optim.SGD([torch.nn.Parameter(torch.zeros(1))], lr=1e-3)
+
+    scheduler = task.build_scheduler(optimizer)
+
+    assert scheduler is not None, f"scheduler_type={scheduler_type!r} built nothing"
+    # With ``warmup_epochs > 0`` the main scheduler must be WRAPPED, not returned
+    # bare: a bare scheduler trains the first epochs at the full LR, so the
+    # warmup silently does nothing. Plateau is the exception -- it is not an
+    # LRScheduler and cannot compose with LinearLR.
+    if scheduler_type == "plateau":
+        expected = torch.optim.lr_scheduler.ReduceLROnPlateau
+        assert isinstance(scheduler, expected), f"got {type(scheduler).__name__}"
+    else:
+        assert isinstance(scheduler, torch.optim.lr_scheduler.SequentialLR), (
+            f"scheduler_type={scheduler_type!r} returned {type(scheduler).__name__}, "
+            "so the configured warmup was dropped"
+        )
+
+
+def test_build_scheduler_returns_none_for_an_unknown_type():
+    """An unrecognised name falls back to a constant LR, deliberately."""
+    task = _task_with_scheduler("not-a-real-scheduler")
+    optimizer = torch.optim.SGD([torch.nn.Parameter(torch.zeros(1))], lr=1e-3)
+
+    assert task.build_scheduler(optimizer) is None
+
+
+def test_build_scheduler_without_warmup_returns_the_main_scheduler():
+    """With ``warmup_epochs == 0`` the warmup wrapper must be skipped entirely."""
+    task = _task_with_scheduler("cosine", warmup=0)
+    optimizer = torch.optim.SGD([torch.nn.Parameter(torch.zeros(1))], lr=1e-3)
+
+    scheduler = task.build_scheduler(optimizer)
+
+    assert isinstance(scheduler, torch.optim.lr_scheduler.CosineAnnealingLR), (
+        f"expected the bare cosine scheduler, got {type(scheduler).__name__}"
+    )
+
+
+def test_build_criterion_is_the_identity():
+    """The loss is computed inside ``train_step``, so the criterion is a passthrough."""
+    task = RewardTask.__new__(RewardTask)
+
+    assert isinstance(task.build_criterion(), torch.nn.Identity)
