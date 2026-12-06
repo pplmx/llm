@@ -100,6 +100,7 @@
 | `just ruff` / `just ty`                                    | format + lint / 类型检查                                   |
 | `just docs`                                                | 文档站 mkdocs --strict 构建                                |
 | `just build` / `just image`                                | wheel / Docker 镜像                                        |
+| `just verify-guards`                                       | 回退每条已记录的修复，确认对应守卫测试变红                 |
 
 ## 6. Commit 规范（业界约定）
 
