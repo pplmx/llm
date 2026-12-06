@@ -72,6 +72,10 @@ determinism:
     echo ">>> diffing outcomes"
     uv run --frozen python scripts/diff_junit.py /tmp/determinism-1.xml /tmp/determinism-2.xml
 
+# Re-verify each recorded regression guard still goes RED when its fix is reverted.
+verify-guards:
+    uv run --frozen scripts/verify_guards.py
+
 # Install the built wheel in a clean venv and run it -- use before publishing.
 wheel-check:
     #!/usr/bin/env bash
