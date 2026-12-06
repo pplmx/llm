@@ -290,3 +290,43 @@ def test_completions_maps_runtime_error_to_503(client, monkeypatch):
 
     response = client.post("/v1/completions", json=_payload())
     assert response.status_code == 503
+
+
+def test_completions_maps_queue_full_to_a_retryable_503(client, monkeypatch):
+    """Backpressure must be RETRYABLE, not reported as a model failure.
+
+    ``QueueFullError`` subclasses ``RuntimeError``, so the generic handler below
+    it would swallow it and return 503 "model unavailable" without the retry
+    hint. The ordering of the except clauses is the only thing that distinguishes
+    the two, which is exactly the kind of thing a refactor breaks silently.
+    """
+    from llm.serving.scheduler import QueueFullError
+
+    service = MagicMock()
+    service.tokenizer.encode = lambda text: [1]
+    service.generate.side_effect = QueueFullError("queue is full")
+    monkeypatch.setattr("llm.serving.routers.generate.generation_service", service)
+
+    response = client.post("/v1/completions", json=_payload())
+
+    assert response.status_code == 503
+    body = response.json()
+    assert body["error"]["code"] == "queue_full", body
+    assert response.headers.get("x-should-retry") == "true"
+
+
+def test_completions_maps_no_free_slots_to_a_retryable_503(client, monkeypatch):
+    """KV-slot exhaustion is backpressure too: the same request will likely fit later."""
+    from llm.serving.batch_engine import NoFreeSlotsError
+
+    service = MagicMock()
+    service.tokenizer.encode = lambda text: [1]
+    service.generate.side_effect = NoFreeSlotsError("no slots")
+    monkeypatch.setattr("llm.serving.routers.generate.generation_service", service)
+
+    response = client.post("/v1/completions", json=_payload())
+
+    assert response.status_code == 503
+    body = response.json()
+    assert body["error"]["code"] == "queue_full", body
+    assert response.headers.get("x-should-retry") == "true"
