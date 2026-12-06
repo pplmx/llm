@@ -188,16 +188,14 @@ def _build_constrained_processor(request: ResponsesRequest):
 
 
 def _check_structured_output(completion: str, schema: dict) -> list[str]:
-    """Problems with ``completion`` as JSON for ``schema``; empty means valid."""
-    import json
+    """Problems with ``completion`` as JSON for ``schema``; empty means valid.
 
-    from llm.serving.json_grammar import validate_against_schema
+    Thin alias kept for the tests and callers that import it here; the check
+    itself is shared with ``/v1/chat/completions`` in ``json_grammar``.
+    """
+    from llm.serving.json_grammar import check_completion_against_schema
 
-    try:
-        value = json.loads(completion)
-    except (ValueError, TypeError) as exc:
-        return [f"not valid JSON: {exc}"]
-    return validate_against_schema(value, schema)
+    return check_completion_against_schema(completion, schema)
 
 
 def _build_response(

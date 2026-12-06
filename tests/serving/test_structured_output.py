@@ -960,3 +960,162 @@ def test_incremental_advance_matches_a_fresh_parse():
         checked += 1
 
     assert checked >= 8, f"only {checked} prefixes were actually comparable"
+
+
+# --- both structured-output surfaces must report the SAME failures ----------
+#
+# The two OpenAI endpoints spell structured output differently, but a caller buys
+# one guarantee either way: "the reply I get parses as JSON and matches my
+# schema". The chat route parsed the schema into ``_format_schema`` and then
+# discarded it, so a non-conforming reply was returned as a normal 200 with no
+# log record at all, while the identical reply on /v1/responses produced a
+# WARNING. These tests hold the two routes to the same standard.
+
+
+@pytest.fixture
+def structured_client(monkeypatch, device):
+    """TestClient whose generation service returns a reply we choose.
+
+    The mock is installed the same way ``test_logit_bias_plumbing`` does it:
+    the lifespan's factory calls are replaced so no real model is loaded, then
+    the routers' module-level ``generation_service`` is rebound after startup so
+    the recording mock intercepts requests.
+    """
+    from unittest.mock import MagicMock
+
+    from fastapi.testclient import TestClient
+
+    import llm.serving.routers.chat as chat_module
+    import llm.serving.routers.generate as generate_module
+    import llm.serving.routers.responses as responses_module
+    from llm.serving.api import app
+    from llm.serving.auth import api_key_header
+    from llm.serving.batch_engine import ContinuousBatchingEngine
+    from llm.serving.config import ServingConfig
+    from llm.serving.generation_service import ServingGenerationService
+
+    service = MagicMock()
+    service.stream.return_value = iter([])
+    # No ``itos`` map: the processor path is skipped and only the post-check runs,
+    # which is the half this test is about.
+    service.tokenizer = MagicMock(spec=["encode", "decode", "vocab_size", "eos_token_id"])
+    service.tokenizer.vocab_size = 100
+    service.tokenizer.eos_token_id = 99
+
+    cfg = ServingConfig(
+        api_key="test-key",
+        request_timeout=30.0,
+        chat_message_template="",
+        chat_generation_prefix="",
+        device=str(device),
+    )
+
+    monkeypatch.setattr(ServingGenerationService, "from_config", classmethod(lambda cls, config, **kw: MagicMock()))
+    monkeypatch.setattr(
+        ContinuousBatchingEngine, "from_serving_config", classmethod(lambda cls, config, **kw: MagicMock())
+    )
+    monkeypatch.setattr("llm.serving.api._log_server_config", lambda *a, **kw: None)
+
+    with TestClient(app) as client:
+        for module in (chat_module, generate_module, responses_module):
+            monkeypatch.setattr(module, "generation_service", service, raising=False)
+        for module in (chat_module, generate_module, responses_module):
+            monkeypatch.setattr(module, "config", cfg, raising=False)
+        client.headers[api_key_header.model.name] = "test-key"
+        yield client, service
+
+
+def _chat_payload(schema, **extra):
+    return {
+        "model": "llm",
+        "messages": [{"role": "user", "content": "hi"}],
+        "max_tokens": 32,
+        "response_format": {"type": "json_schema", "json_schema": {"name": "Person", "schema": schema}},
+        **extra,
+    }
+
+
+def _responses_payload(schema, **extra):
+    return {
+        "model": "llm",
+        "input": "hi",
+        "max_output_tokens": 32,
+        "text": {"format": {"type": "json_schema", "name": "Person", "schema": schema}},
+        **extra,
+    }
+
+
+@pytest.mark.slow
+def test_chat_completions_reports_a_reply_that_violates_its_schema(structured_client, caplog):
+    """The chat route must not silently accept a schema violation.
+
+    Measured before this was wired: the same reply logged a WARNING through
+    ``/v1/responses`` and produced ZERO records through ``/v1/chat/completions``,
+    because ``_response_format_spec`` returned the schema and the handler bound
+    it to an underscore-prefixed name and never used it.
+    """
+    client, service = structured_client
+    # Valid JSON, but missing the required ``age`` -- exactly the case the grammar
+    # cannot catch, since it enforces syntax and not structure.
+    service.generate.return_value = '{"name": "Ann"}'
+
+    with caplog.at_level("WARNING"):
+        response = client.post("/v1/chat/completions", json=_chat_payload(_SCHEMA))
+
+    assert response.status_code == 200
+    warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert any("did not validate" in m for m in warnings), f"the violation was not reported: {warnings}"
+    assert any("Person" in m for m in warnings), f"the report does not name the schema: {warnings}"
+
+
+@pytest.mark.slow
+def test_both_routes_report_the_same_violation(structured_client, caplog):
+    """One guarantee, so one report — on whichever surface the caller used.
+
+    A conforming reply must log nothing on either route, and a violating reply
+    must be reported on both. Asserting the pair is what keeps the two spellings
+    of structured output from drifting apart again.
+    """
+    client, service = structured_client
+
+    for reply in ('{"name": "Ann", "age": 3}', '{"name": "Ann"}', "Sure, the name is Ann."):
+        service.generate.return_value = reply
+
+        caplog.clear()
+        with caplog.at_level("WARNING"):
+            chat = client.post("/v1/chat/completions", json=_chat_payload(_SCHEMA))
+        chat_reports = [r.getMessage() for r in caplog.records if "did not validate" in r.getMessage()]
+
+        caplog.clear()
+        with caplog.at_level("WARNING"):
+            responses = client.post("/v1/responses", json=_responses_payload(_SCHEMA))
+        responses_reports = [r.getMessage() for r in caplog.records if "did not validate" in r.getMessage()]
+
+        assert chat.status_code == 200
+        assert responses.status_code == 200
+        assert bool(chat_reports) == bool(responses_reports), (
+            f"the routes disagree on {reply!r}: chat={chat_reports}, responses={responses_reports}"
+        )
+        # And they agree on the verdict itself, not merely on "something happened".
+        conforming = json.loads(reply) if reply.startswith("{") else None
+        expect_report = conforming != {"name": "Ann", "age": 3}
+        assert bool(chat_reports) == expect_report, f"wrong verdict for {reply!r}: {chat_reports}"
+
+
+@pytest.mark.slow
+def test_a_conforming_reply_logs_nothing_on_either_route(structured_client, caplog):
+    """The check must not warn about a reply that is fine.
+
+    A check that fires on success is worse than no check: it trains operators to
+    ignore the message.
+    """
+    client, service = structured_client
+    service.generate.return_value = '{"name": "Ann", "age": 3}'
+
+    caplog.clear()
+    with caplog.at_level("WARNING"):
+        client.post("/v1/chat/completions", json=_chat_payload(_SCHEMA))
+        client.post("/v1/responses", json=_responses_payload(_SCHEMA))
+
+    reports = [r.getMessage() for r in caplog.records if "did not validate" in r.getMessage()]
+    assert not reports, f"a conforming reply was reported as invalid: {reports}"

@@ -547,6 +547,24 @@ def validate_against_schema(value: object, schema: dict) -> list[str]:
     return problems
 
 
+def check_completion_against_schema(completion: str, schema: dict) -> list[str]:
+    """Problems with ``completion`` as JSON matching ``schema``; empty means valid.
+
+    The shared entry point for both OpenAI surfaces. Structured output is spelled
+    differently on each (``text.format`` on ``/v1/responses``, ``response_format``
+    on ``/v1/chat/completions``) but the guarantee a caller is buying is one
+    guarantee, so the check has to be one implementation. It lived in the
+    Responses router, and the chat route never called it — measured: the same
+    non-conforming reply produced a ``WARNING`` on ``/v1/responses`` and nothing
+    at all on ``/v1/chat/completions``.
+    """
+    try:
+        value = json.loads(completion)
+    except (ValueError, TypeError) as exc:
+        return [f"not valid JSON: {exc}"]
+    return validate_against_schema(value, schema)
+
+
 def _validate(value: object, schema: dict, *, path: str, problems: list[str]) -> None:
     if not isinstance(schema, dict):
         return

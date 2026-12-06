@@ -257,6 +257,24 @@ async def chat_completions(
     # verbatim.
     completion = _strip_prompt_echo(prompt, generated_text)
 
+    # Structured output asked for JSON: report when the reply did not comply.
+    # The grammar masks most malformed replies, but the mask is a per-step hook
+    # that needs an id->text map (a character-level tokenizer), so a deployment
+    # with an HF vocabulary gets prompting only — and either way a reply that is
+    # valid JSON but violates the SCHEMA gets through. ``/v1/responses`` has
+    # logged this since structured output landed; this route parsed the schema
+    # into ``_format_schema`` and then discarded it, so a caller asking for a
+    # schema was told nothing at all. Measured on the same non-conforming reply:
+    # a WARNING on ``/v1/responses``, zero log records on this route.
+    if _format_schema is not None:
+        from llm.serving.json_grammar import check_completion_against_schema
+
+        problems = check_completion_against_schema(completion, _format_schema)
+        if problems:
+            logger.warning(
+                "structured output for schema %r did not validate: %s", _format_name, "; ".join(problems[:5])
+            )
+
     # Per the OpenAI spec, a completion truncated by the ``max_tokens`` budget
     # is ``finish_reason="length"``, not ``"stop"``. Token counts come from
     # re-encoding the text with the serving tokenizer (exact for char
