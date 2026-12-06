@@ -166,12 +166,13 @@ All recipes run `uv run --frozen`.
 The table above covers the marker-based suites. Four more recipes check things a
 test selection cannot, and none of them is implied by the others:
 
-| Recipe        | What it proves                                                                                                       |
-| ------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `check`       | lockfile is current, `ruff` + `ty` clean, every example compiles                                                     |
-| `docs`        | the mkdocs site builds with `--strict`                                                                               |
-| `wheel-check` | the built wheel INSTALLS into a clean venv and runs: `llm --version`, every subcommand, every module, the registries |
-| `preflight`   | runs check + docs + test-fast + test-gpu + test-heavy + test-e2e in order, on a GPU host                             |
+| Recipe                     | What it proves                                                                                                       |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `check`                    | lockfile is current, `ruff` + `ty` clean, every example compiles                                                     |
+| `docs`                     | the mkdocs site builds with `--strict`                                                                               |
+| `wheel-check`              | the built wheel INSTALLS into a clean venv and runs: `llm --version`, every subcommand, every module, the registries |
+| `preflight`                | runs check + docs + test-fast + test-gpu + test-heavy + test-e2e in order, on a GPU host                             |
+| `scripts/verify_guards.py` | each recorded regression guard still goes RED when its fix is reverted                                               |
 
 `wheel-check` is the one that surprises people: a green suite says nothing about
 the artefact. A release once shipped a CLI that could not start at all, because
@@ -179,6 +180,17 @@ the artefact. A release once shipped a CLI that could not start at all, because
 `docs` is likewise not covered by the suite: `mkdocs --strict` promotes WARNINGs,
 so a markdown file that exists but is missing from `nav` is only an INFO line and
 builds "successfully" while being unreachable on the site.
+
+`scripts/verify_guards.py` answers a different question from the gates above: not
+"does the code work" but "does the test guarding this fix still notice when the
+fix is gone". It pairs each recorded defect with the one-line mutation that
+reintroduces it and the test file that must go red, reverts the source, runs the
+test and restores the file. Run it after touching anything a guard anchors to -- a
+later refactor can turn a guard into a test that passes with and without the code,
+and the suite stays green either way. It refuses to run when `src/` has
+uncommitted changes (the restore would discard them) and reports a drifted anchor
+as `STALE` rather than passing quietly; `tests/test_verify_guards.py` fails the
+normal suite when an anchor disappears.
 
 ## CI split (`.github/workflows/ci.yml`)
 
