@@ -159,3 +159,102 @@ def test_model_forward_auto_builds_from_config():
     full = model(inputs)
     full = full[0] if isinstance(full, tuple) else full
     assert torch.allclose(dense, full, atol=1e-5), "full-coverage sparse must equal dense"
+
+
+# --- the scheme's PARAMETERS must be validated, not just its kind ----------
+#
+# `ModelConfig` checked only that `attn_sparse` was a dict with a known `kind`.
+# A misspelled or missing parameter was therefore accepted by the config,
+# accepted by model construction, and raised a bare `TypeError` from inside the
+# mask builder on the FIRST forward — measured:
+#
+#   {"kind": "streaming", "sink": 1, "window": 4}   # real names: num_sink/window_size
+#   {"kind": "streaming"}                            # both required params absent
+#   {"kind": "block_sparse", "bogus_param": 123}     # unknown parameter
+#
+# All three built a model that died at `model(ids)`. The signature of the
+# builder is the authority on what a scheme accepts, so the config reads it
+# rather than restating the parameters.
+
+VALID_SCHEMES = [
+    {"kind": "streaming", "num_sink": 1, "window_size": 4},
+    {"kind": "longformer", "window_size": 4, "dilation": 2},
+    {"kind": "bigbird", "block_size": 2, "num_global_blocks": 1, "window_blocks": 1},
+    {"kind": "block_sparse", "block_size": 2, "window_blocks": 1, "global_blocks": 1},
+]
+
+
+@pytest.mark.parametrize("scheme", VALID_SCHEMES)
+def test_a_correct_scheme_is_accepted_and_forwards(scheme: dict):
+    """The control: every documented parameter set must still work."""
+    config = ModelConfig(vocab_size=64, hidden_size=32, num_layers=1, num_heads=4, max_seq_len=16, attn_sparse=scheme)
+    from llm.runtime.model_factory import decoder_kwargs_from_config
+
+    model = DecoderModel(**decoder_kwargs_from_config(config)).eval()
+    with torch.no_grad():
+        out = model(torch.randint(0, 64, (1, 8)))
+
+    assert out.shape[0] == 1
+
+
+def test_a_misspelled_parameter_is_refused_at_config_time():
+    """`sink`/`window` are the names from the paper, not from this codebase."""
+    with pytest.raises(Exception, match="does not accept") as excinfo:
+        ModelConfig(
+            vocab_size=64,
+            hidden_size=32,
+            num_layers=1,
+            num_heads=4,
+            max_seq_len=16,
+            attn_sparse={"kind": "streaming", "sink": 1, "window": 4},
+        )
+
+    message = str(excinfo.value)
+    assert "sink" in message
+    assert "num_sink" in message or "accepted parameters" in message
+
+
+def test_a_missing_required_parameter_is_refused_at_config_time():
+    with pytest.raises(Exception, match="requires") as excinfo:
+        ModelConfig(
+            vocab_size=64,
+            hidden_size=32,
+            num_layers=1,
+            num_heads=4,
+            max_seq_len=16,
+            attn_sparse={"kind": "streaming"},
+        )
+
+    message = str(excinfo.value)
+    assert "num_sink" in message
+    assert "window_size" in message
+
+
+def test_an_unknown_parameter_is_refused():
+    with pytest.raises(Exception, match="does not accept"):
+        ModelConfig(
+            vocab_size=64,
+            hidden_size=32,
+            num_layers=1,
+            num_heads=4,
+            max_seq_len=16,
+            attn_sparse={"kind": "block_sparse", "bogus_param": 123},
+        )
+
+
+def test_seq_len_is_not_required_from_the_config():
+    """`seq_len` is positional and computed at forward time.
+
+    Requiring it here would reject every correct config — the trap this check
+    fell into on its first draft.
+    """
+    config = ModelConfig(
+        vocab_size=64,
+        hidden_size=32,
+        num_layers=1,
+        num_heads=4,
+        max_seq_len=16,
+        attn_sparse={"kind": "streaming", "num_sink": 1, "window_size": 4},
+    )
+
+    assert config.attn_sparse["kind"] == "streaming"

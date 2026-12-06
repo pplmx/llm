@@ -254,10 +254,44 @@ class ModelConfig(BaseModel):
             if not isinstance(self.attn_sparse, dict) or "kind" not in self.attn_sparse:
                 raise ValueError("attn_sparse must be a dict with a 'kind' key")
             # Lazy import to avoid a config<->attention import cycle.
-            from llm.core.attn.sparse import SUPPORTED_KINDS
+            from llm.core.attn.sparse import _SPARSE_BUILDERS, SUPPORTED_KINDS
 
-            if self.attn_sparse["kind"] not in SUPPORTED_KINDS:
-                raise ValueError(
-                    f"unknown attn_sparse kind '{self.attn_sparse['kind']}'; expected one of {SUPPORTED_KINDS}"
-                )
+            kind = self.attn_sparse["kind"]
+            if kind not in SUPPORTED_KINDS:
+                raise ValueError(f"unknown attn_sparse kind '{kind}'; expected one of {SUPPORTED_KINDS}")
+
+            # Validate the scheme's PARAMETERS here, not on first forward. A
+            # misspelled or missing parameter used to be accepted by the config,
+            # accepted by model construction, and then raised a bare TypeError
+            # from inside the mask builder on the first batch — measured:
+            # ``{"kind": "streaming", "sink": 1, "window": 4}`` (the real names
+            # are ``num_sink`` / ``window_size``) and ``{"kind": "streaming"}``
+            # both built a model that died at ``m(ids)``. The signature is the
+            # authority, so read it rather than restating the parameters here.
+            builder = _SPARSE_BUILDERS.get(kind)
+            if builder is not None:
+                import inspect
+
+                parameters = inspect.signature(builder).parameters
+                supplied = {k: v for k, v in self.attn_sparse.items() if k != "kind"}
+                unknown = sorted(set(supplied) - set(parameters))
+                if unknown:
+                    accepted = sorted(parameters)
+                    raise ValueError(
+                        f"attn_sparse kind '{kind}' does not accept {unknown}; accepted parameters are {accepted}"
+                    )
+                # Only KEYWORD_ONLY parameters are the user's to supply: the
+                # positional ones (``seq_len``) are computed by the model at
+                # forward time, so requiring them here would reject every
+                # correct config.
+                required = {
+                    name
+                    for name, parameter in parameters.items()
+                    if parameter.default is inspect.Parameter.empty and parameter.kind is inspect.Parameter.KEYWORD_ONLY
+                }
+                missing = sorted(required - set(supplied))
+                if missing:
+                    raise ValueError(
+                        f"attn_sparse kind '{kind}' requires {missing}; only {sorted(supplied)} were given"
+                    )
         return self
