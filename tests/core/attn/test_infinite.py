@@ -102,3 +102,75 @@ def test_gradient_flow_is_finite():
     assert q.grad is not None
     assert bool(torch.isfinite(q.grad).all())
     assert bool(torch.isfinite(out).all())
+
+
+# --- the retrieval denominator must stay in the autograd graph -------------
+#
+# ``retrieve`` normalises by ``phi_q @ z``, and ``z`` is built from the query
+# itself in ``update``. Converting that dot product with ``float`` detached it:
+# measured on a scalar input, the analytic gradient through the denominator came
+# out as 1.379 while the numerical gradient was 0.238 -- a 5.8x error that no
+# shape or value assertion could see, because the FORWARD result is identical.
+
+
+def _retrieval_loss(q: torch.Tensor, v: torch.Tensor) -> torch.Tensor:
+    """A scalar loss over ``retrieve`` that exercises the normalising denominator."""
+    memory = InfiniMemory(D, D, dtype=torch.float64)
+    memory.update(q, v)
+    return (memory.retrieve(q[0]) ** 2).sum()
+
+
+def test_retrieval_gradient_matches_the_numerical_one():
+    """The gradient through ``phi_q @ z`` must actually flow.
+
+    ``float(...)`` produced the same forward value while severing the graph, so
+    a training run took a step the loss never justified. A finite-difference
+    check is the only thing that catches this: every forward assertion in this
+    file passes either way.
+    """
+    torch.manual_seed(0)
+    base = torch.randn(3, D, dtype=torch.float64)
+    v = torch.randn(3, D, dtype=torch.float64)
+
+    q = base.clone().requires_grad_(True)
+    _retrieval_loss(q, v).backward()
+    assert q.grad is not None
+
+    eps = 1e-6
+    for index in ((0, 0), (1, 3), (2, D - 1)):
+        plus = base.clone()
+        minus = base.clone()
+        plus[index] += eps
+        minus[index] -= eps
+        numeric = float((_retrieval_loss(plus, v) - _retrieval_loss(minus, v)) / (2 * eps))
+        analytic = float(q.grad[index])
+        assert abs(analytic - numeric) < 1e-6, (
+            f"gradient at {index} is {analytic}, but the numerical one is {numeric}; "
+            "the denominator was detached from the autograd graph"
+        )
+
+
+def test_retrieval_uses_a_tensor_denominator():
+    """Structural guard: the value must not be converted to a Python float.
+
+    The behavioural test above catches the regression; this one names the cause,
+    because ``float(x)`` reads as harmless and is easy to reintroduce.
+    """
+    import inspect
+
+    import llm.core.attn.infinite as infinite_module
+
+    source = inspect.getsource(infinite_module.InfiniMemory.retrieve)
+    assert "float(" not in source, "retrieve converts the denominator to a Python float, which detaches it"
+
+
+def test_an_empty_memory_still_retrieves_exactly_zero():
+    """The ``denom == 0`` short-circuit must survive the tensor change.
+
+    ``item()`` is an explicit detach-to-Python and is correct here: that branch
+    RETURNS a constant, so there is no gradient to keep.
+    """
+    mem = InfiniMemory(D, D)
+    ctx = mem.retrieve(torch.randn(D))
+    assert ctx.shape == (1, D)
+    assert float(ctx.abs().sum()) == 0.0

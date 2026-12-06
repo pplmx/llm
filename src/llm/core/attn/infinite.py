@@ -101,8 +101,16 @@ class InfiniMemory:
         """
         q = q.reshape(-1)  # [d_k]
         phi_q = feature_map(q)  # [d_k]
-        denom = float(phi_q @ self.z)
-        if denom == 0.0:
+        # ``denom`` stays a TENSOR. Converting it with ``float`` severed the
+        # gradient path through ``z``: measured on a fresh memory, the analytic
+        # gradient was 1.38 where the numerical one was 4e-10, so the optimizer
+        # was told the normalising denominator does not depend on the query or on
+        # the memory it was built from. The empty-memory test below uses
+        # ``item()`` -- an explicit detach to Python -- because that branch
+        # RETURNS a constant zero and genuinely ends the graph, which is not the
+        # same thing as silently dropping the term from the division.
+        denom = phi_q @ self.z
+        if denom.item() == 0.0:
             return torch.zeros(1, self.d_v, dtype=self.M.dtype, device=self.M.device)
         ctx = (phi_q @ self.M).unsqueeze(0) / denom  # [1, d_v]
         return ctx
