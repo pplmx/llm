@@ -125,3 +125,42 @@ def test_decompose_cli_module_entry_help_prints_usage():
     assert proc.returncode == 0, out
     assert "--model" in clean, help_render_diag(out)
     assert "--output" in clean, help_render_diag(out)
+
+
+def test_decompose_on_a_model_without_linear_layers_names_the_reason(runner: CliRunner, tmp_path: Path):
+    """A model with nothing to decompose must say so, not fail silently.
+
+    ``decompose_model`` raises when it finds no ``nn.Linear``; the CLI turns
+    that into exit 2 and an ``Error: decomposition failed: …`` line on STDERR.
+    Without a test the message could drift to a bare traceback while the exit
+    code stayed the same — the shape this repository has fixed before.
+    """
+    conv_only = tmp_path / "conv.pt"
+    torch.save(nn.Sequential(nn.Conv2d(1, 1, 1)), conv_only)
+
+    result = runner.invoke(app, ["--model", str(conv_only), "--output", str(tmp_path / "out.pt"), "--rank", "2"])
+
+    assert result.exit_code == 2, result.output
+    combined = strip_ansi(result.output)
+    assert "decomposition failed" in combined, combined
+    assert "no nn.Linear" in combined, f"the reason is missing from the message: {combined!r}"
+    assert not (tmp_path / "out.pt").exists(), "a failed decomposition must not write an output file"
+
+
+def test_decompose_refuses_a_directory_as_the_model(runner: CliRunner, tmp_path: Path):
+    """``--model`` pointing at a directory is a usage error, caught before loading."""
+    result = runner.invoke(app, ["--model", str(tmp_path), "--output", str(tmp_path / "out.pt"), "--rank", "2"])
+
+    assert result.exit_code == 1, result.output
+    assert "directory" in strip_ansi(result.output).lower()
+
+
+def test_decompose_refuses_a_missing_model(runner: CliRunner, tmp_path: Path):
+    """A model path that does not exist is refused up front, not at load time."""
+    result = runner.invoke(
+        app,
+        ["--model", str(tmp_path / "nope.pt"), "--output", str(tmp_path / "out.pt"), "--rank", "2"],
+    )
+
+    assert result.exit_code == 1, result.output
+    assert "does not exist" in strip_ansi(result.output)
