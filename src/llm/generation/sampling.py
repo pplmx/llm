@@ -415,6 +415,13 @@ def sampling_probs(
     # default; the serving schemas document it as "no truncation") and is a
     # no-op for the filter, so only the degenerate non-positive range is
     # rejected.
+    if top_p is not None and math.isnan(top_p):
+        # NaN is neither <= 0 nor inside (0, 1), so it passed the check below AND
+        # the `0.0 < top_p < 1.0` filter condition -- the nucleus filter was
+        # silently skipped and the draw came from the untruncated distribution.
+        # Measured: top_p=nan leaves all 100 of 100 tokens reachable, identical to
+        # top_p=1.0, so the caller believes nucleus sampling is on when it is not.
+        raise ValueError(f"top_p must be a number, got {top_p!r}")
     if top_p is not None and top_p <= 0:
         raise ValueError(f"top_p must be > 0 when set (1.0 or None disables nucleus filtering), got {top_p!r}")
 

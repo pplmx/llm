@@ -372,3 +372,33 @@ def test_a_finite_temperature_still_samples():
 
     assert torch.isfinite(probs).all()
     assert abs(float(probs.sum()) - 1.0) < 1e-5
+
+
+def test_a_nan_top_p_is_refused_rather_than_silently_disabling_the_filter():
+    """NaN is neither ``<= 0`` nor inside ``(0, 1)``, so it used to slip through.
+
+    Both guards compared against NaN and both answered False: the validity check
+    let it pass, and the ``0.0 < top_p < 1.0`` filter condition then skipped the
+    nucleus step entirely. Measured: ``top_p=nan`` left all 100 of 100 tokens
+    reachable, identical to ``top_p=1.0`` — the caller believes nucleus sampling is
+    on while the draw is from the untruncated distribution.
+    """
+    with pytest.raises(ValueError, match="top_p must be a number"):
+        sample_next_token(torch.randn(8), top_p=float("nan"))
+
+
+def test_a_nan_top_p_is_refused_by_sampling_probs_too():
+    """Speculative decoding scores acceptance against these probabilities."""
+    with pytest.raises(ValueError, match="top_p must be a number"):
+        sampling_probs(torch.randn(8), top_p=float("nan"))
+
+
+@pytest.mark.parametrize("top_p", [0.1, 0.5, 0.9, 1.0])
+def test_a_finite_top_p_still_filters(top_p):
+    """The guard must not reject the values it exists to allow."""
+    probs = sampling_probs(torch.randn(64), top_p=top_p)
+
+    reachable = int((probs > 0).sum())
+    assert 0 < reachable <= 64
+    if top_p < 1.0:
+        assert reachable < 64, f"top_p={top_p} should have truncated the nucleus"
