@@ -197,3 +197,43 @@ def test_cli_refuses_clobber_through_a_relative_spelling(runner: CliRunner, tmp_
     assert result.exit_code != 0
     assert "must not be the same file" in strip_ansi(result.output + (result.stderr or ""))
     assert model.exists()
+
+
+def test_prune_on_a_model_without_linear_layers_names_the_reason(runner: CliRunner, tmp_path: Path):
+    """Nothing to prune must say so, and must not leave an output file.
+
+    ``prune_model`` raises when no ``nn.Linear`` is found; the CLI turns that
+    into exit 2 and an ``Error: pruning failed: …`` line on STDERR. The success
+    path was covered by the round-trip test above, but none of the three failure
+    branches was — so the message could drift to a bare traceback while the exit
+    code stayed the same.
+    """
+    conv_only = tmp_path / "conv.pt"
+    torch.save(nn.Sequential(nn.Conv2d(1, 1, 1)), conv_only)
+
+    result = runner.invoke(app, ["--model", str(conv_only), "--output", str(tmp_path / "out.pt"), "--ratio", "0.5"])
+
+    assert result.exit_code == 2, result.output
+    combined = strip_ansi(result.output)
+    assert "pruning failed" in combined, combined
+    assert "no nn.Linear" in combined, f"the reason is missing from the message: {combined!r}"
+    assert not (tmp_path / "out.pt").exists(), "a failed prune must not write an output file"
+
+
+def test_prune_refuses_a_directory_as_the_model(runner: CliRunner, tmp_path: Path):
+    """``--model`` pointing at a directory is a usage error, caught before loading."""
+    result = runner.invoke(app, ["--model", str(tmp_path), "--output", str(tmp_path / "out.pt"), "--ratio", "0.5"])
+
+    assert result.exit_code == 1, result.output
+    assert "directory" in strip_ansi(result.output).lower()
+
+
+def test_prune_refuses_a_missing_model(runner: CliRunner, tmp_path: Path):
+    """A model path that does not exist is refused up front, not at load time."""
+    result = runner.invoke(
+        app,
+        ["--model", str(tmp_path / "nope.pt"), "--output", str(tmp_path / "out.pt"), "--ratio", "0.5"],
+    )
+
+    assert result.exit_code == 1, result.output
+    assert "does not exist" in strip_ansi(result.output)
