@@ -10,7 +10,7 @@
 
 - 现代化 Decoder-only Transformer 架构 (GQA, SwiGLU, MoE)
 - 完善的分布式训练框架 (DDP, AMP, FSDP, Tensor 并行 + TP/DP 2D)
-- 高质量工程实践 (1900+ 测试用例全部通过)
+- 高质量工程实践 (5300+ 测试用例；CPU-clean 闸门 5100+ 全绿)
 - 插件内核架构 (`runtime/` registries + setuptools entry points)
 - 完整推理能力 (KV Cache, Top-k/Top-p 采样, 三种 GenerationBackend — eager/batched/speculative)
 - 完整的模型评估框架 (Perplexity, Accuracy, F1, ROUGE, BLEU, chrF, lm-eval)
@@ -257,7 +257,7 @@
 
 > **状态**: 持续进行 | **最后更新**: 2026-07-30
 
-- [x] **单元测试**: 核心模块覆盖, 目前 1900+ 个测试用例全部通过
+- [x] **单元测试**: 核心模块覆盖, 目前 5300+ 个测试用例（`uv run pytest --co` 为准；CPU-clean 闸门跑 5100+）
 - [x] **测试架构**: `tests/support/` 共享层 + 分层 conftest (见 `AGENTS.md`)
 - [x] **代码质量**: 全面应用 `ruff` 规范并修复所有 lint 问题
 - [x] **集成测试**:

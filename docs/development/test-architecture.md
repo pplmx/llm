@@ -7,7 +7,8 @@ fast per-push feedback from the slow deep gate. See also
 
 ## Core problem (why this design exists)
 
-The repo has a large test surface (3000+ tests). CI used to run the **full
+The repo has a large test surface (5300+ tests; `uv run pytest --co` reports the
+current count, and the CPU-clean gate runs 5100+ of them). CI used to run the **full
 suite** (every marker) + coverage on GPU-less 3-OS runners on **every push**,
 which:
 
