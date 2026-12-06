@@ -543,6 +543,24 @@ class ContinuousBatchingEngine:
 
         return chunks, stop_hit, buffer
 
+    def _flush_decoder_tail(self, sequence: Sequence | None, buffer: str) -> list[str]:
+        """Text the sequence's incremental decoder still holds, ready to yield.
+
+        A stream that ends on EOS or on the token budget can stop in the middle
+        of a multi-byte character; the decoder holds those bytes until the rest
+        arrives, and nothing ever arrives. Dropping them truncates the reply, so
+        every exit path in :meth:`stream_request` funnels through here.
+
+        ``sequence`` is optional because the loop can leave without a sequence in
+        hand (the scheduler dropping it mid-stream); there is then no decoder to
+        flush and an empty result is correct.
+        """
+        if sequence is None or sequence._decoder is None:
+            return []
+        tail = sequence._decoder.finalize()
+        pending = buffer + tail
+        return [pending] if pending else []
+
     def stream_request(
         self,
         request: GenerationRequest,
@@ -578,12 +596,12 @@ class ContinuousBatchingEngine:
                         with self._step_lock:
                             self._release_request_slot_by_id(req_id)
                         return
-                    if stops and buffer:
-                        # The sequence is already finished, so after draining the
-                        # tail buffer there is nothing left to stream. Return
-                        # (not ``break``): the post-loop ``yield buffer`` would
-                        # emit the SAME tail a second time.
-                        yield buffer
+                    # The sequence is already finished, so after draining the tail
+                    # buffer there is nothing left to stream. Return (not
+                    # ``break``) for the same reason as before: the post-loop
+                    # flush would emit the SAME tail a second time. The decoder's
+                    # held bytes are drained here because this is an exit path.
+                    yield from self._flush_decoder_tail(seq, buffer)
                     return
                 self.step()
                 # Reuse the ``seq`` reference captured BEFORE the step (from
@@ -611,8 +629,7 @@ class ContinuousBatchingEngine:
                 emitted = len(seq.generated_ids)
                 if seq.is_finished():
                     break
-            if stops and buffer:
-                yield buffer
+            yield from self._flush_decoder_tail(seq, buffer)
         finally:
             # Cleanup for ANY exit path — including an *abandoned* generator.
             # ``stream_request`` is the sequence's only stepper; when the

@@ -212,8 +212,16 @@ def stream_generate(
         # without this the eager loop kept decoding through max_new_tokens
         # past EOS, emitting junk.
         if eos_ids and token_id in eos_ids:
+            # Emit whatever the incremental decoder still holds before stopping:
+            # EOS can land in the middle of a multi-byte character, and the held
+            # bytes are text the model DID produce.
+            eos_tail = incremental.finalize()
+            if eos_tail:
+                buffer += eos_tail
             if stops and buffer:
                 yield buffer
+            elif eos_tail:
+                yield eos_tail
             return
         generated_ids.append(token_id)
         # ``decode([token_id])`` per token is wrong for a byte-level vocab: a
@@ -237,6 +245,12 @@ def stream_generate(
                     prefix = buffer[: len(buffer) - len(s)]
                     if prefix:
                         yield prefix
+                    # A stop cut can land mid-character too, and a held fragment
+                    # is not part of the stop string (the stop matched the text
+                    # already emitted), so it belongs in the output.
+                    stop_tail = incremental.finalize()
+                    if stop_tail:
+                        yield stop_tail
                     return
             # No stop found. Yield the safe prefix (everything beyond
             # the last max_stop_len characters) and keep the tail.
@@ -270,13 +284,15 @@ def stream_generate(
     # mid-character. Without this a reply truncated mid-way through a multi-byte
     # character would silently lose its last character.
     tail = incremental.finalize()
-    if tail:
-        buffer += tail
-
     # Flush any remaining buffered text after the loop ends (e.g. when
     # the buffer never exceeded max_stop_len or no stop sequence was found).
-    if stops and buffer:
-        yield buffer
+    # ``tail`` goes through the same buffer so the text is yielded once: adding
+    # it and then also yielding it separately emitted the last character twice.
+    if stops:
+        if tail:
+            buffer += tail
+        if buffer:
+            yield buffer
     elif tail:
         yield tail
 

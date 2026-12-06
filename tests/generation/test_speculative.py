@@ -1077,3 +1077,76 @@ def test_the_draft_model_does_not_shift_the_output_when_it_equals_the_target():
 
     # ratio = p/q = 1 for the identical model, so every proposal is accepted.
     assert acceptances == n, f"only {acceptances}/{n} proposals accepted when draft == target"
+
+
+# --- the incremental decoder's held bytes at the end of a stream -----------
+#
+# ``speculative_generate`` decodes through the same ``IncrementalDecoder`` as the
+# eager backend, which holds a multi-byte character's fragments until the rest
+# arrives. This backend had NO ``finalize`` call, so every exit path (EOS, the
+# token budget, and the post-loop flush) dropped whatever was held.
+
+
+class _ByteLevelTokenizer:
+    """Decode a token id to the byte fragment it stands for, joined per call.
+
+    ``decode`` is a pure function of the ids, which is what the incremental
+    decoder requires, and the fragments below split one character across three
+    tokens the way a real byte-level vocabulary does.
+    """
+
+    pad_token_id = 99
+    eos_token_id = 98
+
+    def __init__(self) -> None:
+        # 0 is the prompt token: a complete ASCII character.
+        self._fragments = {0: "a", 1: b"\xe4", 2: b"\xb8", 3: b"\xad", 98: "", 99: ""}
+
+    def encode(self, text: str) -> list[int]:
+        return [0]
+
+    def decode(self, ids: list[int]) -> str:
+        raw = b"".join(self._fragments.get(i, b"") for i in ids)
+        return raw.decode("utf-8", "replace")
+
+
+def test_speculative_reassembles_a_character_split_across_its_tokens():
+    """The backend decodes through ``IncrementalDecoder``, so a character split
+    over three tokens arrives whole instead of as three replacement characters."""
+    tok = _ByteLevelTokenizer()
+    seq = [1, 2, 3]  # the three byte fragments of U+4E2D
+    out = _run_speculative_greedy(seq, seq, tok, max_new_tokens=3)
+    assert out == "中", f"a character split across tokens came out as {out!r}"
+
+
+def test_speculative_flushes_the_held_bytes_when_eos_ends_the_stream():
+    """EOS is its own exit path, and it can land between a character's bytes.
+
+    ``_flush_held`` exists so every early return flushes; without a test that
+    actually reaches one of them the helper could regress to ``return []`` and
+    nothing would notice. ``eos_token_id`` must sit inside the stub model's
+    vocabulary (32), which is why it is overridden here.
+    """
+
+    class _EosInVocab(_ByteLevelTokenizer):
+        eos_token_id = 31
+
+    tok = _EosInVocab()
+    # Two of the three fragments of U+4E2D, then EOS: the character never
+    # completes, so the held bytes are all that can be reported.
+    out = _run_speculative_greedy([1, 2, 31], [1, 2, 31], tok, max_new_tokens=5)
+    assert out, "EOS dropped the bytes the model had already produced"
+    assert out == "\ufffd", f"unexpected output at EOS: {out!r}"
+
+
+def test_speculative_reports_a_stream_that_stops_mid_character():
+    """The stream ends one fragment short, so the held bytes must still surface.
+
+    This is the case the backend had no ``finalize`` call for: the decoder holds
+    a fragment until the rest of the character arrives, and when generation ends
+    first nothing arrives. Dropping the held bytes silently truncated the reply.
+    """
+    tok = _ByteLevelTokenizer()
+    out = _run_speculative_greedy([1, 2], [1, 2], tok, max_new_tokens=2)
+    assert out, "the held fragment was dropped at the end of the stream"
+    assert out == "\ufffd", f"an incomplete character should be reported, not invented: {out!r}"

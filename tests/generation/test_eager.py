@@ -1480,3 +1480,88 @@ def test_ascii_streaming_is_unchanged(byte_level_tokenizer):
     chunks = _stream_forced_ids(model, byte_level_tokenizer, ids)
     assert "".join(chunks) == "abc"
     assert all(chunk for chunk in chunks), f"an ASCII token was held back: {chunks}"
+
+
+@pytest.mark.parametrize("cut", [1, 2, 4, 5])
+def test_a_stream_cut_mid_character_still_emits_the_held_bytes(byte_level_tokenizer, cut):
+    """A budget cut inside a character must not silently drop the tail.
+
+    ``IncrementalDecoder`` holds a fragment until the rest of the character
+    arrives. When the token budget runs out first, nothing ever arrives — so the
+    held bytes have to be flushed at the exit or the reply loses its last
+    character. Measured before the fix: cutting after the first fragment of
+    ``中`` produced ``''``, and the character was simply gone.
+    """
+    ids = byte_level_tokenizer.encode("中文")
+    assert len(ids) >= 6, f"the fixture stopped splitting the text: {ids}"
+
+    model = DecoderModel(
+        vocab_size=byte_level_tokenizer.vocab_size,
+        hidden_size=16,
+        num_layers=1,
+        num_heads=2,
+        max_seq_len=32,
+        device="cpu",
+    )
+    streamed = "".join(_stream_forced_ids(model, byte_level_tokenizer, ids[:cut]))
+
+    # The output must be a prefix of the true text once any incomplete bytes are
+    # accounted for: a cut mid-character yields U+FFFD for that character, which
+    # is the honest report of a truncated byte sequence. What must NOT happen is
+    # the text being dropped entirely.
+    complete = "中文"
+    assert streamed, f"a cut at {cut} emitted nothing; the held bytes were dropped"
+    assert complete.startswith(streamed.replace("\ufffd", "")) or streamed.startswith(complete.replace("文", "")), (
+        f"a cut at {cut} produced {streamed!r}, which is not a prefix of {complete!r}"
+    )
+
+
+def test_the_end_of_the_budget_flushes_what_the_decoder_held(byte_level_tokenizer):
+    """The exact regression: a budget that ends one fragment short of a character.
+
+    The stream ends with ``中`` complete and ``文`` half-received, so the held
+    fragment must come out — the reply would otherwise claim to have produced
+    less than the model did.
+    """
+    ids = byte_level_tokenizer.encode("中文")
+    model = DecoderModel(
+        vocab_size=byte_level_tokenizer.vocab_size,
+        hidden_size=16,
+        num_layers=1,
+        num_heads=2,
+        max_seq_len=32,
+        device="cpu",
+    )
+    # Stop right after ``中`` and one byte of ``文``.
+    streamed = "".join(_stream_forced_ids(model, byte_level_tokenizer, ids[:4]))
+    assert streamed.startswith("中"), f"the complete character was lost: {streamed!r}"
+    assert len(streamed) > 1, f"the held fragment of the next character was dropped: {streamed!r}"
+
+
+def test_eos_in_the_middle_of_a_character_flushes_the_held_bytes(byte_level_tokenizer):
+    """EOS is an exit path too, and it can land between a character's bytes.
+
+    The held fragment is text the model produced before it emitted EOS, so it
+    belongs in the output. This path had its own ``return`` and the flush was
+    only added to the post-loop one, which is exactly the shape of bug that
+    makes per-exit-point flushing unreliable: adding the same call to each of
+    the two returns, rather than a single helper, is what the fix does now.
+    """
+    ids = byte_level_tokenizer.encode("中文")
+    eos = byte_level_tokenizer.eos_token_id
+    assert eos is not None
+
+    model = DecoderModel(
+        vocab_size=byte_level_tokenizer.vocab_size,
+        hidden_size=16,
+        num_layers=1,
+        num_heads=2,
+        max_seq_len=32,
+        device="cpu",
+    )
+    # Two of ``中``'s three fragments, then EOS.
+    streamed = "".join(_stream_forced_ids(model, byte_level_tokenizer, [*ids[:2], eos]))
+    assert streamed, "EOS dropped the bytes the model had already produced"
+    # Everything emitted so far must be the incomplete character, never the EOS
+    # token's own text.
+    assert streamed == "\ufffd" or streamed.startswith("中"), f"unexpected output: {streamed!r}"

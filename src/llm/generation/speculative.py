@@ -436,11 +436,36 @@ def speculative_generate(
         # never part of the yielded output — halt on it *before* decoding and
         # appending, matching the eager backend which
         # stops on EOS without emitting the EOS token's decoded text.
+        def _flush_held(pending_buffer: str) -> list[str]:
+            """Chunks to yield before stopping, including any held-back text.
+
+            ``pending_buffer`` is passed in rather than closed over: the caller
+            rebinds ``buffer`` as stop-sequence text accumulates, and a closure
+            that captured the outer name would keep reading the value from when
+            this function was defined.
+
+            EOS or the token budget can land in the middle of a multi-byte
+            character; those bytes are text the model DID produce, so dropping
+            them truncates the reply. This backend had no ``finalize`` call at
+            all, so every early return lost whatever was held.
+
+            ``buffer`` is un-yielded text held for cross-token stop matching, so
+            it is yielded first and then the decoder's tail is appended to it —
+            the tail is ordinary output and must go through the same path. A
+            helper rather than inline code because there are five exit points
+            and a sixth added later would silently skip the flush.
+            """
+            tail = incremental.finalize()
+            pending = pending_buffer + tail
+            if not pending:
+                return []
+            return [pending]
+
         for i in range(accept_count):
             tok = draft_tokens[i]
             if eos_ids and tok in eos_ids:
-                if stops and buffer:
-                    yield buffer
+                for chunk in _flush_held(buffer):
+                    yield chunk
                 return
             generated_ids.append(tok)
             text_chunk = incremental.push(tok)
@@ -451,6 +476,11 @@ def speculative_generate(
                         prefix = buffer[: len(buffer) - len(s)]
                         if prefix:
                             yield prefix
+                        # The stop matched text already emitted, so a held
+                        # fragment is beyond the stop string, not part of it.
+                        tail = incremental.finalize()
+                        if tail:
+                            yield tail
                         return
                 if len(buffer) > max_stop_len:
                     safe_len = len(buffer) - max_stop_len
@@ -459,15 +489,15 @@ def speculative_generate(
             else:
                 yield text_chunk
             if len(generated_ids) - len(prompt_ids) >= max_new_tokens:
-                if stops and buffer:
-                    yield buffer
+                for chunk in _flush_held(buffer):
+                    yield chunk
                 return
 
         # Append the bonus or correction token (one per round).
         if bonus is not None:
             if eos_ids and bonus in eos_ids:
-                if stops and buffer:
-                    yield buffer
+                for chunk in _flush_held(buffer):
+                    yield chunk
                 return
             generated_ids.append(bonus)
             text_chunk = incremental.push(bonus)
@@ -478,6 +508,9 @@ def speculative_generate(
                         prefix = buffer[: len(buffer) - len(s)]
                         if prefix:
                             yield prefix
+                        tail = incremental.finalize()
+                        if tail:
+                            yield tail
                         return
                 if len(buffer) > max_stop_len:
                     safe_len = len(buffer) - max_stop_len
@@ -486,8 +519,16 @@ def speculative_generate(
             else:
                 yield text_chunk
 
-    # Flush any remaining buffered text when the loop exhausts
-    # max_new_tokens without a stop or EOS triggering an early return.
-    if stops and buffer:
-        yield buffer
+    # Defensive: every round appends at least one token and then checks the
+    # budget, so today the loop always exits through one of the returns above
+    # and never reaches here. The flush is kept so that a future change adding a
+    # ``break`` does not silently start dropping the decoder's held bytes.
+    tail = incremental.finalize()
+    if stops:
+        if tail:
+            buffer += tail
+        if buffer:
+            yield buffer
+    elif tail:
+        yield tail
     return

@@ -1,11 +1,12 @@
 import contextlib
+from types import MappingProxyType
 from unittest.mock import patch
 
 import pytest
 import torch
 
 from llm.serving.batch_engine import ContinuousBatchingEngine, NoFreeSlotsError, SlotAllocator
-from llm.serving.schemas import GenerationRequest, RequestState
+from llm.serving.schemas import GenerationRequest, RequestState, Sequence
 
 
 class MockTokenizer:
@@ -2220,3 +2221,75 @@ def test_a_concurrent_stream_does_not_leak_slots(tiny_model, device, mock_tokeni
         f"{engine.slot_allocator.total_slots - engine.slot_allocator.num_free} slot(s) leaked "
         "after concurrent streams completed"
     )
+
+
+# --- the incremental decoder's held bytes at the end of a stream ------------
+#
+# ``_emit_tokens`` decodes through ``IncrementalDecoder``, which holds a
+# multi-byte character's fragments until the rest arrives. When the sequence
+# finishes first, nothing arrives — so the engine had to flush them explicitly or
+# the reply silently lost its last character.
+
+
+class _FragmentTokenizer:
+    """Decodes ids to byte fragments, so one character can span several tokens."""
+
+    pad_token_id = 99
+    eos_token_id = 98
+    vocab_size = 100
+    _fragments = MappingProxyType({0: b"a", 1: b"\xe4", 2: b"\xb8", 3: b"\xad", 98: b"", 99: b""})
+
+    def encode(self, text: str) -> list[int]:
+        return [0]
+
+    def decode(self, ids: list[int]) -> str:
+        return b"".join(self._fragments.get(i, b"") for i in ids).decode("utf-8", "replace")
+
+
+def _engine_with(device, tokenizer):
+    from llm.models.decoder import DecoderModel
+
+    model = DecoderModel(vocab_size=100, hidden_size=16, num_layers=1, num_heads=2, max_seq_len=32, device=device)
+    model.eval()
+    return ContinuousBatchingEngine(model=model, tokenizer=tokenizer, max_batch_size=2, device=str(device))
+
+
+def test_emit_tokens_reassembles_a_character_split_across_tokens(device):
+    """Three fragments in, one character out — not three replacement characters."""
+    engine = _engine_with(device, _FragmentTokenizer())
+    seq = Sequence(request_id="r-frag", prompt="p", input_ids=[0])
+    chunks, stop_hit, _ = engine._emit_tokens(seq, [1, 2, 3], None, 0, "")
+    assert not stop_hit
+    assert "".join(chunks) == "中", f"got {chunks}"
+
+
+def test_flush_decoder_tail_returns_the_held_bytes(device):
+    """A sequence that ends mid-character must still report what it produced.
+
+    This is the behaviour the engine had no call for: ``_emit_tokens`` returns
+    an empty chunk for each fragment, and without the flush the character leaves
+    no trace at all.
+    """
+    engine = _engine_with(device, _FragmentTokenizer())
+    seq = Sequence(request_id="r-held", prompt="p", input_ids=[0])
+    chunks, _, buffer = engine._emit_tokens(seq, [1, 2], None, 0, "")
+    assert "".join(chunks) == "", "an incomplete character must not be emitted early"
+    flushed = engine._flush_decoder_tail(seq, buffer)
+    assert flushed, "the held fragment was dropped when the stream ended"
+    assert "".join(flushed) == "\ufffd"
+
+
+def test_flush_decoder_tail_is_empty_when_nothing_is_held(device):
+    """The flush must not invent output for a stream that ended on a boundary."""
+    engine = _engine_with(device, _FragmentTokenizer())
+    seq = Sequence(request_id="r-clean", prompt="p", input_ids=[0])
+    chunks, _, buffer = engine._emit_tokens(seq, [1, 2, 3], None, 0, "")
+    assert "".join(chunks) == "中"
+    assert engine._flush_decoder_tail(seq, buffer) == []
+
+
+def test_flush_decoder_tail_on_a_sequence_that_never_decoded(device):
+    """A sequence that produced no tokens has no decoder, and must not crash."""
+    engine = _engine_with(device, _FragmentTokenizer())
+    seq = Sequence(request_id="r-cold", prompt="p", input_ids=[0])
+    assert engine._flush_decoder_tail(seq, "") == []
