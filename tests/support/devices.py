@@ -214,3 +214,19 @@ def _collectable_gpu_devices() -> list[str]:
 
 ALL_GPU_DEVICES: list[str] = _collectable_gpu_devices()
 ALL_DEVICES: list[str] = ALL_GPU_DEVICES or ["cpu"]
+
+
+def runtime_free_bytes(device_string: str) -> int | None:
+    """Free bytes on a ``cuda:N`` device string, or ``None`` when unqueryable.
+
+    Read FRESH on every call. This is the question collection deliberately does
+    not ask: ``ALL_DEVICES`` lists every visible device so that every process
+    collects the same ids, and this decides at run time whether the device has
+    enough memory left.
+    """
+    try:
+        index = int(device_string.split(":", 1)[1])
+        free, _ = torch.cuda.mem_get_info(index)
+        return free
+    except ValueError, IndexError, RuntimeError, torch.AcceleratorError:
+        return None

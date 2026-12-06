@@ -288,20 +288,10 @@ def model_and_tokenizer(device):
 # Only GPU parameters are affected; a ``cpu`` parameter always runs.
 
 
-def _free_vram_bytes(device_string: str) -> int | None:
-    """Free bytes on ``cuda:N``, or ``None`` when it cannot be queried."""
-    try:
-        index = int(device_string.split(":", 1)[1])
-        free, _ = torch.cuda.mem_get_info(index)
-        return free
-    except ValueError, IndexError, RuntimeError, torch.AcceleratorError:
-        return None
-
-
 @pytest.hookimpl(tryfirst=True)
 def pytest_runtest_setup(item):
     """Skip a GPU-parametrised test when its device is out of memory."""
-    from tests.support.devices import MIN_FREE_VRAM_BYTES
+    from tests.support.devices import MIN_FREE_VRAM_BYTES, runtime_free_bytes
 
     for name in ("device", "devices"):
         value = getattr(item, "callspec", None)
@@ -313,7 +303,7 @@ def pytest_runtest_setup(item):
             text = str(candidate)
             if not text.startswith("cuda"):
                 continue
-            free = _free_vram_bytes(text)
+            free = runtime_free_bytes(text)
             if free is not None and free < MIN_FREE_VRAM_BYTES:
                 pytest.skip(
                     f"{text} has only {free // 1024**2} MiB free, below the {MIN_FREE_VRAM_BYTES // 1024**2} MiB floor"

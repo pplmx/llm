@@ -284,3 +284,74 @@ def test_multi_device_fixture_uses_dynamic_lookup(monkeypatch):
     # Dynamic call should reflect the drop; only cuda:0 remains usable.
     dynamic = devices.all_gpu_devices()
     assert dynamic == [torch.device("cuda:0")]
+
+
+# --- the parametrize collection contract and the runtime VRAM guard --------
+#
+# ``ALL_DEVICES`` feeds ``@pytest.mark.parametrize("device", ...)``, so it must
+# produce the SAME ids in every process. It used to be derived from free VRAM,
+# which changes while the suite runs: under pytest-xdist each worker imported
+# the module at a different moment and collected a different set, so the whole
+# run aborted with "Different tests were collected between gw0 and gw1" before
+# executing a single test. The list now comes from device_count() and the VRAM
+# question is answered when a test runs.
+
+
+def test_the_parametrize_list_does_not_depend_on_free_vram(monkeypatch):
+    """A starved device must still be COLLECTED; it is skipped later instead.
+
+    If collection filtered on free memory, two processes reading different
+    values would collect different ids — the exact xdist failure this contract
+    exists to prevent.
+    """
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 2)
+    # Device 0 has plenty; device 1 has almost nothing.
+    monkeypatch.setattr(devices, "_free_memory", lambda index: 10 if index else 10**12)
+
+    collected = devices._collectable_gpu_devices()
+
+    assert collected == ["cuda:0", "cuda:1"], (
+        f"collection must list every VISIBLE device regardless of free VRAM, got {collected}"
+    )
+
+
+def test_the_parametrize_list_is_empty_without_cuda(monkeypatch):
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+
+    assert devices._collectable_gpu_devices() == []
+
+
+def test_the_parametrize_list_survives_an_unqueryable_device(monkeypatch):
+    """A driver error during collection must not fail the module import."""
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+
+    def _boom():
+        raise RuntimeError("CUDA driver exploded")
+
+    monkeypatch.setattr(torch.cuda, "device_count", _boom)
+
+    assert devices._collectable_gpu_devices() == []
+
+
+def test_the_runtime_guard_reads_a_fresh_reading(monkeypatch):
+    """The guard must consult the CURRENT free memory, not the import-time value.
+
+    That is the whole point of moving the VRAM question out of collection: a
+    card that was fat at import and is starved when the test runs has to skip.
+    """
+    monkeypatch.setattr(torch.cuda, "mem_get_info", lambda index: (100 * 1024**2, 80 * 1024**3))
+
+    free = devices.runtime_free_bytes("cuda:0")
+
+    assert free == 100 * 1024**2
+    assert free < devices.MIN_FREE_VRAM_BYTES, "the fixture must be below the floor for this to test anything"
+
+
+def test_a_cpu_parameter_never_queries_the_driver():
+    """``cpu`` must not touch CUDA at all."""
+    assert devices.runtime_free_bytes("cpu") is None
+
+
+def test_an_unparsable_device_string_is_not_a_gpu():
+    assert devices.runtime_free_bytes("cuda:notanumber") is None
