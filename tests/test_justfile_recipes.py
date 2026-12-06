@@ -19,6 +19,7 @@ where following the list blindly costs minutes of compilation.
 from __future__ import annotations
 
 import pathlib
+import re
 import shutil
 import subprocess
 
@@ -243,3 +244,63 @@ def test_the_wheel_check_recipe_installs_and_runs_the_artefact():
     assert "llm --version" in body, "wheel-check does not run the installed CLI"
     assert "import llm" in body, "wheel-check does not import the package from the venv"
     assert "uv build" in body, "wheel-check does not build the wheel it installs"
+
+
+#: Recipes that ARE gates: each answers "is this change safe to land".
+#: ``AGENTS.md`` section 5 is the list an agent reads before declaring work done,
+#: so a gate missing from it is a gate nobody runs — which is exactly what
+#: happened to ``verify-guards`` (four rounds recorded a new guard while the
+#: command was absent from the list) and to ``wheel-check``.
+GATE_RECIPES = {
+    "test",
+    "test-fast",
+    "test-gpu",
+    "test-heavy",
+    "test-e2e",
+    "test-quick",
+    "test-cov-fast",
+    "test-cov",
+    "test-doc",
+    "check",
+    "ruff",
+    "ty",
+    "docs",
+    "build",
+    "wheel-check",
+    "verify-guards",
+    "preflight",
+    "determinism",
+}
+
+
+def test_agents_md_lists_every_gate_recipe() -> None:
+    """A gate absent from the agent-facing list is a gate nobody runs."""
+    agents = (REPO_ROOT / "AGENTS.md").read_text(encoding="utf-8")
+    listed = _listed()
+    missing_recipes = sorted(name for name in GATE_RECIPES if name not in listed)
+    assert not missing_recipes, f"GATE_RECIPES names recipes that do not exist: {missing_recipes}"
+
+    # Pull every backticked span out of the file and look for the recipe name as a
+    # WHOLE token inside one. Matching the raw text is not enough: the table
+    # groups related recipes as "`just test-gpu` / `test-heavy` / `test-e2e` /
+    # `test-quick`", so only the first carries the "just " prefix and the others
+    # appear as bare names; requiring either form on its own reported real
+    # entries as missing in both directions.
+    mentioned = {token for span in re.findall(r"`([^`]+)`", agents) for token in re.split(r"[\s/]+", span.strip())}
+    absent = sorted(name for name in GATE_RECIPES if name not in mentioned)
+    assert not absent, (
+        "AGENTS.md section 5 is the list an agent follows before declaring work done, "
+        f"but it does not mention: {absent}"
+    )
+
+
+def test_the_gate_set_covers_the_recipes_that_run_tests() -> None:
+    """Guard the guard: every ``test-*`` recipe must be classified.
+
+    A new ``test-<something>`` recipe added later would otherwise sit outside this
+    check entirely, which is the same blind spot that let three gates go unlisted.
+    """
+    test_recipes = {name for name in _listed() if name.startswith("test-")}
+    unclassified = sorted(test_recipes - GATE_RECIPES - {"test-parallel"})
+
+    assert not unclassified, f"these test-* recipes are neither in GATE_RECIPES nor deliberately exempt: {unclassified}"

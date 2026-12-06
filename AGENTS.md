@@ -95,6 +95,7 @@
 | `just test-fast`                                           | CPU-clean 日间闸门：排除 `heavy` / `e2e` 与全部 GPU marker |
 | `just test-gpu` / `test-heavy` / `test-e2e` / `test-quick` | 只跑对应 marker                                            |
 | `just test-cov-fast`                                       | CPU 核心 + 覆盖率（per-push 闸门，`--cov-fail-under`）     |
+| `just test-cov`                                            | 全量套件 + 覆盖率（深度闸门，scheduled 运行）              |
 | `just test-doc`                                            | doctest（src/llm 内 `///` 示例）                           |
 | `just check`                                               | 静态闸门：`uv lock --check` + ruff + ty + examples-compile |
 | `just ruff` / `just ty`                                    | format + lint / 类型检查                                   |
