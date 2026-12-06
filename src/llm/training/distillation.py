@@ -19,6 +19,8 @@ detached.
 
 from __future__ import annotations
 
+import math
+
 import torch
 import torch.nn as nn
 import torch.nn.functional as functional
@@ -47,6 +49,14 @@ class DistillationLoss(nn.Module):
         ignore_index: int = -100,
     ) -> None:
         super().__init__()
+        # `nan <= 0` is False, so a NaN temperature passed the check and the loss
+        # came back NaN -- measured: `DistillationLoss(temperature=nan)` was accepted
+        # and returned a NaN loss, which then yields NaN gradients for the rest of
+        # the run. `inf` divides the logits to zero, which also produced NaN here.
+        # `alpha` needs no extra guard: the chained comparison `0.0 <= nan <= 1.0`
+        # is False, so `not ...` rejects it as intended.
+        if not math.isfinite(temperature):
+            raise ValueError(f"DistillationLoss temperature must be finite, got {temperature}")
         if temperature <= 0:
             raise ValueError(f"DistillationLoss temperature must be > 0, got {temperature}")
         if not 0.0 <= alpha <= 1.0:
