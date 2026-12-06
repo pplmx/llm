@@ -1,9 +1,10 @@
 """CLI entry point for the serving API.
 
-``reload=True`` is intentionally disabled because uvicorn's file-watcher
-conflicts with ``from llm.serving.api import app`` (the watch import path
-is incompatible with production use). For local development with auto-reload,
-run uvicorn directly::
+``reload=True`` is OFF by default and must be opted into with
+``LLM_SERVING_RELOAD=1``, because uvicorn's file-watcher conflicts with
+``from llm.serving.api import app`` (the watch import path is incompatible with
+production use). For local development with auto-reload, either set that
+variable or run uvicorn directly::
 
     uvicorn llm.serving.api:app --reload --host 127.0.0.1 --port 8000
 
