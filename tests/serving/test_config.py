@@ -513,3 +513,33 @@ class TestYamlNullShadowsEnvVar:
         monkeypatch.setenv("LLM_SERVING_API_KEY", "b" * 64)
         cfg = ServingConfig.from_yaml(Path(__file__).resolve().parents[2] / "configs" / "serve_local_demo.yaml")
         assert cfg.api_key == "b" * 64
+
+
+# --- compile_mode through the YAML path ------------------------------------
+#
+# The field is a Literal over the five names torch accepts. The direct-constructor
+# and environment paths are covered (test_serving_env_doc_coverage.py); the YAML
+# path was verified by hand once and pinned nowhere, so a later change that
+# bypassed validation on this route would leave no test behind.
+
+
+def test_compile_mode_loads_from_yaml(tmp_path):
+    from llm.serving.config import ServingConfig
+
+    path = tmp_path / "serve.yaml"
+    path.write_text("compile_mode: lite\n", encoding="utf-8")
+
+    assert ServingConfig.from_yaml(path).compile_mode == "lite"
+
+
+def test_an_invalid_compile_mode_is_refused_by_yaml(tmp_path):
+    """The YAML route must validate too, not only the constructor."""
+    import pydantic
+
+    from llm.serving.config import ServingConfig
+
+    path = tmp_path / "serve.yaml"
+    path.write_text("compile_mode: bogus-mode\n", encoding="utf-8")
+
+    with pytest.raises(pydantic.ValidationError):
+        ServingConfig.from_yaml(path)
