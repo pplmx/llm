@@ -331,6 +331,16 @@ GUARDS: tuple[Guard, ...] = (
         broken="    compile_mode: str = Field(",
         test="tests/test_serving_env_doc_coverage.py",
     ),
+    # --- a YAML null must not silently win without saying so ------------------
+    Guard(
+        name="yaml-null-shadows-env-warns",
+        source="src/llm/serving/config.py",
+        fixed=(
+            '_SHADOW_SENSITIVE_FIELDS = frozenset({"api_key", "model_path", "peft_adapter_path", "tokenizer_path"})'
+        ),
+        broken="_SHADOW_SENSITIVE_FIELDS = frozenset()",
+        test="tests/serving/test_config_env_shadowing.py",
+    ),
 )
 
 
