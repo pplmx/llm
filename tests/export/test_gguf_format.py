@@ -266,3 +266,89 @@ class TestMetadataBlob:
         blob = encode_metadata({"k": 1})
         with pytest.raises(GGUFError):
             decode_metadata(blob[: len(blob) - 2], 1)
+
+
+# --- GGUFString encode/decode ---------------------------------------------
+#
+# ``encode_value``/``decode_value`` are covered above, but ``GGUFString`` is the
+# one type whose payload is variable-length and length-prefixed, so its
+# boundaries are its own: an empty string, a multi-byte character (where the
+# declared length is BYTES, not characters), and a hostile length that must be
+# refused rather than sliced. All of it was exercised only indirectly through
+# ``encode_metadata``/``decode_metadata``.
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "",
+        "hello",
+        "中文",  # 6 bytes, 2 characters -- the length must be the byte count
+        "emoji😀",  # 4-byte code point
+        "a" * 1000,
+        "line\nbreak\ttab",
+    ],
+)
+def test_a_gguf_string_round_trips(value):
+    """The declared length is the UTF-8 BYTE count, and the result is exact."""
+    from llm.export.gguf.metadata import decode_string, encode_string
+
+    payload = encode_string(value)
+    # 8-byte little-endian length header plus the encoded bytes.
+    assert len(payload) == 8 + len(value.encode("utf-8"))
+    decoded, consumed = decode_string(payload)
+    assert decoded == value
+    assert consumed == len(payload)
+
+
+def test_a_multibyte_string_declares_bytes_not_characters():
+    """A character-count length would truncate every non-ASCII string.
+
+    ``中文`` is 2 characters and 6 bytes; writing 2 would make ``decode_string``
+    consume only part of the payload and return mojibake.
+    """
+    import struct
+
+    from llm.export.gguf.metadata import decode_string, encode_string
+
+    payload = encode_string("中文")
+    (declared,) = struct.unpack_from("<Q", payload, 0)
+    assert declared == 6, f"the length must be the UTF-8 byte count, got {declared}"
+    assert decode_string(payload)[0] == "中文"
+
+
+def test_a_missing_length_header_is_refused():
+    from llm.export.gguf.metadata import decode_string
+    from llm.export.gguf.spec import GGUFError
+
+    with pytest.raises(GGUFError, match="truncated"):
+        decode_string(b"abc")
+
+
+@pytest.mark.parametrize("declared", [2**63, 2**64 - 1])
+def test_an_implausible_declared_length_is_refused_without_allocating(declared):
+    """A huge length must be reported, not used to build a slice.
+
+    ``payload[8:8 + declared]`` is harmless in Python (it clamps), but the check
+    in front of it is what keeps the failure a ``GGUFError`` naming both numbers
+    instead of a silently short read of a corrupt file.
+    """
+    import struct
+
+    from llm.export.gguf.metadata import decode_string
+    from llm.export.gguf.spec import GGUFError
+
+    with pytest.raises(GGUFError, match="truncated"):
+        decode_string(struct.pack("<Q", declared))
+
+
+def test_decode_string_reports_how_much_it_consumed():
+    """Callers read several strings back to back, so the consumed count matters."""
+    from llm.export.gguf.metadata import decode_string, encode_string
+
+    payload = encode_string("first") + encode_string("second")
+    first, pos = decode_string(payload)
+    second, end = decode_string(payload[pos:])
+    assert (first, second) == ("first", "second")
+    assert pos == len(encode_string("first"))
+    assert pos + end == len(payload)
