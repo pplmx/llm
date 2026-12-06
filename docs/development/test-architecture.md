@@ -192,6 +192,10 @@ uncommitted changes (the restore would discard them) and reports a drifted ancho
 as `STALE` rather than passing quietly; `tests/test_verify_guards.py` fails the
 normal suite when an anchor disappears.
 
+It runs all recorded guards, which takes one test-file run per entry. To narrow it
+while iterating on a single fix, pass the script's own flags through the recipe:
+`just verify-guards --only <name> [<name> ...]`.
+
 ## CI split (`.github/workflows/ci.yml`)
 
 - **Per-push** — `lint`, `doctest`, `build-and-test` (ubuntu/macos/windows):
