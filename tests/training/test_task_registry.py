@@ -59,3 +59,33 @@ def test_reward_task_builds_trainable_stack():
     assert any(p.requires_grad for p in model.parameters())
     assert type(scheduler) is torch.optim.lr_scheduler.SequentialLR
     assert scheduler._milestones == [config.training.warmup_epochs]
+
+
+@pytest.mark.parametrize(
+    ("task_name", "datamodule_cls"),
+    [
+        ("sft", "SFTDataModule"),
+        ("dpo", "DPODataModule"),
+        ("simpo", "DPODataModule"),
+        ("reward", "RewardDataModule"),
+        ("ppo", "PromptDataModule"),
+        ("grpo", "GRPODataModule"),
+    ],
+)
+def test_registered_task_resolves_its_own_data_module(task_name, datamodule_cls):
+    """The registry pairs a task with a DataModule; that pairing must resolve.
+
+    ``SFTDataModule`` in particular was never constructed by any test — it is
+    the only line of ``data/modules/sft.py`` with no coverage — even though the
+    registry builds it for ``--task sft``. Nothing checked that the factory
+    returns the concrete class the task was registered with, so a swapped or
+    mistyped name would only surface when someone ran that task.
+    """
+    spec = TASK_REGISTRY.get(task_name)
+    assert spec is not None, f"{task_name} is not registered"
+
+    data_module = spec.data_module_factory(Config())
+
+    assert type(data_module).__name__ == datamodule_cls, (
+        f"{task_name} resolved {type(data_module).__name__}, expected {datamodule_cls}"
+    )
