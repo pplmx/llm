@@ -349,6 +349,18 @@ GUARDS: tuple[Guard, ...] = (
         broken="    if False:",
         test="tests/inference/test_sampling.py",
     ),
+    # --- the fused penalty path is the one decode loops call ------------------
+    #
+    # Distinct from the standalone helpers above: every decode loop (eager,
+    # speculative, continuous batching) goes through `apply_penalties`, so guarding
+    # only the helpers left the production path unguarded.
+    Guard(
+        name="fused-penalties-finite",
+        source="src/llm/generation/sampling.py",
+        fixed="        if not math.isfinite(value):",
+        broken="        if False:",
+        test="tests/inference/test_sampling.py",
+    ),
 )
 
 
