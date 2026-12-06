@@ -365,3 +365,15 @@ def test_the_documented_marker_selection_matches_the_justfile() -> None:
     assert _marker_selection("test-cov") is None, (
         "test-cov must not pass -m: it is the deep gate that runs every marker"
     )
+
+    # The two remaining recipes select everything for a different reason: `test`
+    # IS the full suite, and `test-doc` runs doctests, which no marker describes.
+    # Both must stay selection-free, and `test-doc` must keep its doctest flag --
+    # without it the recipe would silently become a second `test`.
+    assert _marker_selection("test") is None, "test must run the whole suite"
+    assert _marker_selection("test-doc") is None, "test-doc selects no markers"
+    doc_recipe = re.search(r"^test-doc:\n((?:[ \t].*\n)*)", JUSTFILE.read_text(encoding="utf-8"), re.MULTILINE)
+    assert doc_recipe is not None, "the test-doc recipe is missing"
+    assert "--doctest-modules" in doc_recipe.group(1), (
+        "test-doc without --doctest-modules is just pytest, so it would duplicate `test`"
+    )
