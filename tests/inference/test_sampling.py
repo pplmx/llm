@@ -402,3 +402,59 @@ def test_a_finite_top_p_still_filters(top_p):
     assert 0 < reachable <= 64
     if top_p < 1.0:
         assert reachable < 64, f"top_p={top_p} should have truncated the nucleus"
+
+
+# --- non-finite penalty / bias values ---------------------------------------
+#
+# All four helpers compared their argument against a constant (`<= 0`, `== 0.0`,
+# `== 1.0`, `not logit_bias`), and every one of those comparisons is False for
+# NaN. So NaN passed each guard, skipped each early return, and was written into
+# the logits -- measured: 3 of 20 entries became NaN for each of the three penalty
+# helpers, which makes the following softmax produce a NaN distribution.
+
+
+@pytest.mark.parametrize(
+    ("fn", "kwarg", "value"),
+    [
+        (apply_repetition_penalty, "repetition_penalty", float("nan")),
+        (apply_repetition_penalty, "repetition_penalty", float("inf")),
+        (apply_frequency_penalty, "frequency_penalty", float("nan")),
+        (apply_frequency_penalty, "frequency_penalty", float("inf")),
+        (apply_presence_penalty, "presence_penalty", float("nan")),
+        (apply_presence_penalty, "presence_penalty", float("inf")),
+    ],
+)
+def test_a_non_finite_penalty_is_refused(fn, kwarg, value):
+    with pytest.raises(ValueError, match="must be finite"):
+        fn(torch.randn(20), [1, 2, 3], **{kwarg: value})
+
+
+def test_a_non_finite_logit_bias_is_refused():
+    """`nan` added to a logit stays NaN; nothing downstream can repair it."""
+    with pytest.raises(ValueError, match="logit_bias values must be finite"):
+        apply_logit_bias(torch.randn(20), {1: float("nan")})
+
+
+def test_an_infinite_logit_bias_is_refused_but_the_documented_range_works():
+    """The spec bounds the bias at -100..+100, so a finite extreme must still work."""
+    with pytest.raises(ValueError, match="logit_bias values must be finite"):
+        apply_logit_bias(torch.randn(20), {1: float("inf")})
+
+    out = apply_logit_bias(torch.randn(20), {1: -100.0})
+
+    assert torch.isfinite(out).all(), "a documented -100 bias must not produce a non-finite logit"
+
+
+@pytest.mark.parametrize("penalty", [0.0, 0.5, 1.0, 2.0])
+def test_finite_penalties_still_apply(penalty):
+    """The guards must not reject the values they exist to allow."""
+    logits = torch.randn(20)
+    for fn, kwarg in (
+        (apply_repetition_penalty, "repetition_penalty"),
+        (apply_frequency_penalty, "frequency_penalty"),
+        (apply_presence_penalty, "presence_penalty"),
+    ):
+        if fn is apply_repetition_penalty and penalty == 0.0:
+            continue  # repetition_penalty <= 0 is deliberately refused
+        out = fn(logits, [1, 2, 3], **{kwarg: penalty})
+        assert torch.isfinite(out).all(), f"{fn.__name__} produced a non-finite logit"

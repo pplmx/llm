@@ -50,6 +50,12 @@ def apply_repetition_penalty(
     # must run BEFORE the empty ``token_ids`` early-return below, or the
     # direct-API path with an empty history silently accepts a corrupt penalty
     # .
+    if not math.isfinite(repetition_penalty):
+        # NaN fails both `<= 0` and `== 1.0`, so it passed the guard below and the
+        # early return, then wrote NaN into every seen token's score (measured:
+        # 3 of 20 entries became NaN). The softmax that follows then produces a
+        # NaN distribution and generation dies far from the cause.
+        raise ValueError(f"repetition_penalty must be finite, got {repetition_penalty!r}")
     if repetition_penalty <= 0:
         raise ValueError(f"repetition_penalty must be > 0, got {repetition_penalty!r}")
     if repetition_penalty == 1.0 or not token_ids:
@@ -92,6 +98,10 @@ def apply_frequency_penalty(
     Returns:
         A new 1D tensor with the per-frequency penalty subtracted.
     """
+    if not math.isfinite(frequency_penalty):
+        # NaN compares False against == 0.0, so it slipped past the early return
+        # and `-nan * counts` wrote NaN into every seen token's score.
+        raise ValueError(f"frequency_penalty must be finite, got {frequency_penalty!r}")
     if frequency_penalty == 0.0 or not token_ids:
         return logits
 
@@ -146,6 +156,10 @@ def apply_presence_penalty(
     Returns:
         A new 1D tensor with the flat per-presence penalty applied.
     """
+    if not math.isfinite(presence_penalty):
+        # Same NaN hole as the other helpers: `nan == 0.0` is False, so the early
+        # return did not fire and `-nan` was scattered into every seen score.
+        raise ValueError(f"presence_penalty must be finite, got {presence_penalty!r}")
     if presence_penalty == 0.0 or not token_ids:
         return logits
 
@@ -203,6 +217,14 @@ def apply_logit_bias(
     """
     if not logit_bias:
         return logits
+    # A non-finite bias makes the logit itself non-finite, and the softmax then
+    # produces a NaN distribution. Unlike the nucleus filter, where NaN silently
+    # disabled truncation, here nothing downstream can repair it: `nan` added to a
+    # logit stays NaN. The spec bounds the value at -100..+100, so reject anything
+    # that is not a finite number rather than letting it reach the sampler.
+    for bias_value in logit_bias.values():
+        if not math.isfinite(bias_value):
+            raise ValueError(f"logit_bias values must be finite, got {bias_value!r}")
 
     vocab_size = logits.size(-1)
     # Drop ids that fall outside the vocab — they're not
