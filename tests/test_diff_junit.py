@@ -123,3 +123,36 @@ def test_missing_arguments_are_refused():
 
     assert result.returncode == 2
     assert "usage" in result.stderr
+
+
+# --- a script's --help must exit 0 -----------------------------------------
+#
+# `main` parsed argv by hand and treated anything that was not exactly two
+# reports as "bad arguments" (exit 2) — including `--help`. Anything that probes
+# a script with `--help` before using it (shell completion, docs generation, a
+# Makefile guard) read that probe as a failure. Measured: rc=2 before the fix.
+
+
+@pytest.mark.parametrize("flag", ["--help", "-h"])
+def test_help_exits_zero(flag: str) -> None:
+    script = Path(__file__).resolve().parents[1] / "scripts" / "diff_junit.py"
+    proc = subprocess.run(  # noqa: S603 — the repo's own script, path from __file__
+        [sys.executable, str(script), flag],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+    assert proc.returncode == 0, f"{flag} exited {proc.returncode}, stderr={proc.stderr!r}"
+    assert "usage:" in (proc.stdout + proc.stderr).lower()
+
+
+def test_no_arguments_is_still_an_error() -> None:
+    """The help fix must not turn a genuinely wrong invocation into success."""
+    script = Path(__file__).resolve().parents[1] / "scripts" / "diff_junit.py"
+    proc = subprocess.run(  # noqa: S603 — the repo's own script, path from __file__
+        [sys.executable, str(script)], capture_output=True, text=True, timeout=60
+    )
+
+    assert proc.returncode == 2
+    assert "usage:" in proc.stderr.lower()

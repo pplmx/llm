@@ -36,9 +36,27 @@ def outcomes(report: Path) -> dict[str, str]:
     return result
 
 
+_USAGE = """usage: diff_junit.py REPORT1 REPORT2
+
+Compare two pytest JUnit XML reports per test case and report any difference.
+
+Exit status:
+  0  both runs produced the same outcome for every case
+  1  at least one case differs, or a report is empty
+  2  bad arguments
+"""
+
+
 def main(argv: list[str]) -> int:
+    # `--help` must exit 0. Hand-rolled argv parsing previously returned the
+    # "bad arguments" status for it, so anything that probes a script with
+    # `--help` before using it (shell completion, docs generation, a Makefile
+    # guard) read the probe as a failure.
+    if len(argv) == 2 and argv[1] in ("-h", "--help"):
+        print(_USAGE, end="")
+        return 0
     if len(argv) != 3:
-        print("usage: diff_junit.py REPORT1 REPORT2", file=sys.stderr)
+        print(_USAGE, file=sys.stderr, end="")
         return 2
 
     first, second = outcomes(Path(argv[1])), outcomes(Path(argv[2]))
