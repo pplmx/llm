@@ -172,6 +172,86 @@ GUARDS: tuple[Guard, ...] = (
         broken='        case "glu":\n            return nn.GLU',
         test="tests/utils/test_common.py",
     ),
+    # --- the structured-output series -------------------------------------
+    #
+    # Every fix below shipped with a test that fails when the fix is reverted,
+    # but "it fails today" is exactly the claim that decays: a later refactor can
+    # turn the test into one that passes with and without the code, and the
+    # suite stays green. Recording the mutation here makes that decay
+    # mechanical instead of a matter of review memory.
+    Guard(
+        name="mask-replays-each-token",
+        source="src/llm/serving/json_grammar.py",
+        fixed=("    probe = grammar.clone()\n    return probe.feed(text)"),
+        broken=(
+            "    allowed = grammar.allowed_characters()\n"
+            "    return allowed is ANY_CHARACTER or (bool(allowed) and all(c in allowed for c in text))"
+        ),
+        test="tests/serving/test_structured_output.py",
+    ),
+    Guard(
+        name="clone-copies-every-field",
+        source="src/llm/serving/json_grammar.py",
+        fixed=(
+            "        clone = copy.copy(self)\n"
+            "        clone.stack = [copy.copy(frame) for frame in self.stack]\n"
+            "        return clone"
+        ),
+        broken=(
+            "        return JSONGrammar(\n"
+            "            state=self.state,\n"
+            "            stack=[_Frame(f.kind, f.phase, f.count, f.saw_comma) for f in self.stack],\n"
+            "            literal_target=self.literal_target,\n"
+            "            literal_index=self.literal_index,\n"
+            "            unicode_remaining=self.unicode_remaining,\n"
+            "            started=self.started,\n"
+            "            done=self.done,\n"
+            "        )"
+        ),
+        test="tests/serving/test_structured_output.py",
+    ),
+    Guard(
+        name="chat-checks-its-schema",
+        source="src/llm/serving/routers/chat.py",
+        fixed="        problems = check_completion_against_schema(completion, _format_schema)",
+        broken="        problems = []",
+        test="tests/serving/test_structured_output.py",
+    ),
+    Guard(
+        name="schema-boundary-keywords",
+        source="src/llm/serving/json_grammar.py",
+        fixed="    if isinstance(value, (int, float)) and not isinstance(value, bool):\n        _validate_number(value, schema, path=path, problems=problems)",
+        broken="    if False:  # boundaries removed\n        _validate_number(value, schema, path=path, problems=problems)",
+        test="tests/serving/test_structured_output.py",
+    ),
+    Guard(
+        name="stream-decodes-whole-characters",
+        source="src/llm/generation/eager.py",
+        fixed="        text_chunk = incremental.push(token_id)",
+        broken="        text_chunk = tokenizer.decode([token_id])",
+        test="tests/generation/test_eager.py",
+    ),
+    Guard(
+        name="stream-flushes-the-decoder",
+        source="src/llm/generation/eager.py",
+        fixed="    tail = incremental.finalize()",
+        broken="    tail = ''",
+        test="tests/generation/test_eager.py",
+    ),
+    Guard(
+        name="padding-idx-is-recorded",
+        source="src/llm/runtime/model_factory.py",
+        fixed='        "padding_idx": config.padding_idx,',
+        broken="",
+        test="tests/training/test_checkpoint_manager.py",
+    ),
+    Guard(
+        name="infinite-memory-keeps-gradient",
+        source="src/llm/core/attn/infinite.py",
+        fixed="        denom = phi_q @ self.z\n        if denom.item() == 0.0:",
+        broken="        denom = float(phi_q @ self.z)\n        if denom == 0.0:",
+        test="tests/core/attn/test_infinite.py",
+    ),
 )
 
 
