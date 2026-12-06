@@ -101,6 +101,7 @@
 | `just docs`                                                | 文档站 mkdocs --strict 构建                                |
 | `just build` / `just image`                                | wheel / Docker 镜像                                        |
 | `just verify-guards`                                       | 回退每条已记录的修复，确认对应守卫测试变红                 |
+| `just wheel-check`                                         | 构建 wheel 并在干净 venv 中安装使用（发布前必跑）          |
 
 ## 6. Commit 规范（业界约定）
 
