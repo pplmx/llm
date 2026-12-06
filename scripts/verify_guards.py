@@ -281,6 +281,44 @@ GUARDS: tuple[Guard, ...] = (
         broken="        shift_logits = logits.contiguous()\n        shift_labels = labels.contiguous()",
         test="tests/training/test_distill_task.py",
     ),
+    # --- the length guards every next-token path shares -----------------------
+    Guard(
+        name="lm-task-length-guards",
+        source="src/llm/training/tasks/lm_task.py",
+        fixed='            raise ValueError("sequence length must be > 1 for next-token language modeling")',
+        broken="            pass",
+        test="tests/training/tasks/test_lm_shift_guards.py",
+    ),
+    # --- the frozen KL / DPO reference must survive a resume ------------------
+    Guard(
+        name="dpo-reference-persisted",
+        source="src/llm/training/tasks/dpo_task.py",
+        fixed="            self.ref_model.load_state_dict(ref_state)",
+        broken="            pass",
+        test="tests/training/test_dpo_checkpoint_state.py",
+    ),
+    Guard(
+        name="dpo-reference-not-overwritten",
+        source="src/llm/training/tasks/dpo_task.py",
+        fixed="        if self._ref_from_checkpoint:\n            return",
+        broken="        if False:\n            return",
+        test="tests/training/test_dpo_checkpoint_state.py",
+    ),
+    Guard(
+        name="grpo-reference-persisted",
+        source="src/llm/training/tasks/grpo_task.py",
+        fixed="            self._reference.load_state_dict(ref_state)",
+        broken="            pass",
+        test="tests/training/test_grpo_checkpoint_state.py",
+    ),
+    # --- the ZeRO subset optimizer must use the parameters it was given -------
+    Guard(
+        name="zero-subset-optimizer",
+        source="src/llm/training/tasks/base_task.py",
+        fixed="        return self.build_optimizer(_ParameterCollection(list(params)))",
+        broken="        return self.build_optimizer(nn.Linear(8, 8).parameters())",
+        test="tests/training/tasks/test_build_optimizer_for.py",
+    ),
 )
 
 
