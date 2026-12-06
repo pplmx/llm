@@ -588,3 +588,86 @@ class TestScheduleReturnsACopy:
         assert len(scheduled) == 1
         assert scheduled[0] is sequence, "the returned sequence is not the scheduler's object"
         assert scheduled[0].status == RequestState.RUNNING
+
+
+# --- the conflict guard must hold under concurrency -------------------------
+#
+# `add_request` is reached from `stream_request`, which the server calls from
+# many request handlers at once. The guard is a check-then-insert: if it is ever
+# rewritten to read and write without holding a lock (or to use a plain dict
+# where the test collapses into two steps), two distinct requests sharing one
+# client request_id both get admitted and then write into the same slot.
+#
+# Measured on the current implementation: 8 threads racing to add 8 different
+# payloads under one request_id admit exactly one.
+
+
+def test_concurrent_conflicting_adds_admit_exactly_one():
+    import threading
+
+    from llm.serving.scheduler import Scheduler
+    from llm.serving.schemas import RequestState, Sequence
+
+    scheduler = Scheduler(max_batch_size=8)
+    barrier = threading.Barrier(8)
+    results: list[bool] = []
+    results_lock = threading.Lock()
+
+    def add(prompt: str) -> None:
+        seq = Sequence(
+            request_id="dup",
+            prompt=prompt,
+            input_ids=[1],
+            status=RequestState.WAITING,
+            max_new_tokens=4,
+        )
+        barrier.wait()  # maximise the overlap between the check and the insert
+        admitted = scheduler.add_sequence_if_not_conflicting(seq, matches=lambda e: e.prompt == prompt)
+        with results_lock:
+            results.append(admitted)
+
+    threads = [threading.Thread(target=add, args=(f"prompt-{i}",)) for i in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert len(results) == 8
+    assert sum(results) == 1, f"{sum(results)} of 8 conflicting adds were admitted"
+    assert len(scheduler.waiting) == 1, "the queue holds more than the one admitted request"
+
+
+def test_concurrent_distinct_adds_are_not_lost():
+    """Documents the other half: no request may disappear under contention."""
+    import threading
+
+    from llm.serving.scheduler import Scheduler
+    from llm.serving.schemas import RequestState, Sequence
+
+    scheduler = Scheduler(max_batch_size=8)
+    threads = []
+    per_thread, thread_count = 50, 8
+
+    def add(worker: int) -> None:
+        for index in range(per_thread):
+            scheduler.add_sequence(
+                Sequence(
+                    request_id=f"r{worker}-{index}",
+                    prompt="x",
+                    input_ids=[1, 2, 3],
+                    status=RequestState.WAITING,
+                    max_new_tokens=4,
+                )
+            )
+
+    for worker in range(thread_count):
+        thread = threading.Thread(target=add, args=(worker,))
+        threads.append(thread)
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    expected = per_thread * thread_count
+    assert len(scheduler.waiting) == expected, (
+        f"lost {expected - len(scheduler.waiting)} of {expected} requests under contention"
+    )
