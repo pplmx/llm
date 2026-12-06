@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 
 import pytest
+import torch
 import torch.nn as nn
 
 from llm.serving.api import _attention_impl_of, _log_server_config
@@ -125,3 +126,85 @@ def test_the_api_key_is_never_logged(caplog):
 
     assert extra["api_key_set"] is True
     assert "super-secret-value" not in repr(extra)
+
+
+# --- a shut-down service must say so, not raise AttributeError -------------
+#
+# `ServingGenerationService.model` is annotated `DecoderModel | None` because
+# `shutdown()` sets it to None so a stopped server does not keep a GPU
+# allocation alive. The annotation used to claim `DecoderModel` and silence the
+# assignment with a bare ignore-comment, so nothing downstream handled the None
+# case: calling `generate()` after shutdown hit
+# `'NoneType' object has no attribute ...` instead of a message saying what
+# happened.
+
+
+class _RecordingBackend:
+    """Stands in for a real backend so the test isolates the model guard.
+
+    With ``backend=None`` Python binds ``self.backend.generate`` BEFORE
+    evaluating ``self._require_model()``, so the AttributeError names the
+    backend and says nothing about the shutdown. A present backend makes the
+    argument evaluate left-to-right as intended.
+    """
+
+    def __init__(self) -> None:
+        self.calls: list = []
+
+    def generate(self, model, tokenizer, prompt, config, *, request_id=None):
+        self.calls.append(("generate", model))
+        return "ok"
+
+    def stream(self, model, tokenizer, prompt, config, *, request_id=None):
+        self.calls.append(("stream", model))
+        yield "ok"
+
+
+def test_generate_after_shutdown_raises_a_clear_error():
+    from llm.serving.generation_service import ServingGenerationService
+
+    backend = _RecordingBackend()
+    service = ServingGenerationService(
+        model=None,
+        tokenizer=None,
+        backend=backend,  # type: ignore[arg-type] - the protocol subset this test needs
+        device=torch.device("cpu"),
+    )
+
+    with pytest.raises(RuntimeError, match="has been shut down"):
+        service.generate("hi", max_new_tokens=4)
+    assert backend.calls == [], "the backend must not be reached without a model"
+
+
+def test_stream_after_shutdown_raises_a_clear_error():
+    from llm.serving.generation_service import ServingGenerationService
+
+    backend = _RecordingBackend()
+    service = ServingGenerationService(
+        model=None,
+        tokenizer=None,
+        backend=backend,  # type: ignore[arg-type]
+        device=torch.device("cpu"),
+    )
+
+    with pytest.raises(RuntimeError, match="has been shut down"):
+        next(iter(service.stream("hi", max_new_tokens=4)))
+    assert backend.calls == []
+
+
+def test_shutdown_then_require_model_reports_the_shutdown():
+    from llm.serving.generation_service import ServingGenerationService
+
+    service = ServingGenerationService(
+        model=torch.nn.Linear(2, 2),  # type: ignore[arg-type] - only presence matters here
+        tokenizer=None,
+        backend=None,  # type: ignore[arg-type]
+        device=torch.device("cpu"),
+    )
+    assert service._require_model() is service.model
+
+    service.shutdown()
+
+    assert service.model is None, "shutdown must release the reference"
+    with pytest.raises(RuntimeError, match="has been shut down"):
+        service._require_model()

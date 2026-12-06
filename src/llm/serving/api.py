@@ -149,7 +149,12 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None, Any]:
     assert_safe_bind(config.host, config.api_key)
 
     generation_service = ServingGenerationService.from_config(config)
-    model = generation_service.model
+    # Startup invariant: ``from_config`` either returns a fully-built service or
+    # raises. ``shutdown`` is the only thing that clears ``model``, and it cannot
+    # have run yet. Stating that here keeps the field honestly optional (it IS
+    # None after shutdown) without every downstream line needing a check.
+    if generation_service is None or generation_service.model is None:  # pragma: no cover
+        raise RuntimeError("server startup produced no generation service with a model")
     tokenizer = generation_service.tokenizer
     # The ``batched`` backend owns its own ContinuousBatchingEngine (built
     # inside ``from_config`` so ``generation_backend=batched`` can start the
@@ -159,7 +164,7 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None, Any]:
     # unload wiring as before.
     engine = getattr(generation_service.backend, "engine", None) or ContinuousBatchingEngine.from_serving_config(
         config,
-        model=model,
+        model=generation_service.model,
         tokenizer=tokenizer,
     )
 
@@ -216,6 +221,8 @@ def _log_server_config(
     from llm.utils.common import count_parameters
 
     model = generation_service.model
+    if model is None:  # pragma: no cover - called during startup, before shutdown
+        raise RuntimeError("cannot log server config: the generation service has no model")
     total_params, trainable_params = count_parameters(model)
     try:
         first_param = next(model.parameters())

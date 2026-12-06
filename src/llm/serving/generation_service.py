@@ -20,14 +20,33 @@ from llm.utils.common import resolve_device
 class ServingGenerationService:
     """Shared generation entry point for REST and chat APIs."""
 
-    model: DecoderModel
+    # ``None`` after ``shutdown``. The field is optional because that is what the
+    # object really holds once memory has been released — the previous
+    # annotation said ``DecoderModel`` and silenced the assignment with a bare
+    # with a bare ignore-comment, so a reader (and the type checker) believed
+    # the model was always present.
+    model: DecoderModel | None
     tokenizer: Any
     backend: GenerationBackend
     device: torch.device
 
     def shutdown(self) -> None:
         """Release references to model so GPU memory can be freed."""
-        self.model = None  # type: ignore
+        self.model = None
+
+    def _require_model(self) -> DecoderModel:
+        """The loaded model, or a clear error when ``shutdown`` already ran.
+
+        ``shutdown`` sets the field to ``None`` so a stopped server cannot keep
+        a GPU allocation alive. Every generating method needs the model, and
+        before this accessor each of them passed ``self.model`` to a signature
+        that requires ``DecoderModel`` — which only type-checked because the
+        field was annotated non-optional and the assignment was silenced with
+        ``# type: ignore``.
+        """
+        if self.model is None:
+            raise RuntimeError("the generation service has been shut down; its model is no longer loaded")
+        return self.model
 
     @classmethod
     def from_config(
@@ -129,7 +148,7 @@ class ServingGenerationService:
             stop=stop,
             logits_processor=logits_processor,
         )
-        return self.backend.generate(self.model, self.tokenizer, prompt, gen_config, request_id=request_id)
+        return self.backend.generate(self._require_model(), self.tokenizer, prompt, gen_config, request_id=request_id)
 
     def stream(
         self,
@@ -159,7 +178,7 @@ class ServingGenerationService:
             stop=stop,
             logits_processor=logits_processor,
         )
-        yield from self.backend.stream(self.model, self.tokenizer, prompt, gen_config, request_id=request_id)
+        yield from self.backend.stream(self._require_model(), self.tokenizer, prompt, gen_config, request_id=request_id)
 
     def batch_generate(
         self,
@@ -186,4 +205,4 @@ class ServingGenerationService:
             logit_bias=logit_bias,
             stop=stop,
         )
-        return self.backend.batch_generate(self.model, self.tokenizer, prompts, gen_config)
+        return self.backend.batch_generate(self._require_model(), self.tokenizer, prompts, gen_config)

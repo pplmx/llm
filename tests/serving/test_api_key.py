@@ -319,11 +319,11 @@ def test_lifespan_allows_loopback_without_api_key():
         try:
             # The loopback check must pass (no "Refusing to start"); the
             # lifespan then proceeds to model wiring, which is patched out to
-            # None here, so startup fails later with an AttributeError from
-            # ``generation_service.model``. Asserting that specific error
-            # proves the guard did not fire first (the guard raises a
-            # RuntimeError mentioning "Refusing to start", not this).
-            with pytest.raises((AttributeError, TypeError), match="model"), TestClient(api.app):
+            # None here, so startup fails at the startup invariant instead.
+            # Asserting THAT error proves the API-key guard did not fire first —
+            # the guard's message names "Refusing to start" and the host, not
+            # the missing service.
+            with pytest.raises(RuntimeError, match="no generation service with a model"), TestClient(api.app):
                 pass
         finally:
             monkeypatch.undo()
