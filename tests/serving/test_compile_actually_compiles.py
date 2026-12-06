@@ -118,3 +118,33 @@ def test_a_compiled_model_still_exposes_its_submodules():
     # Proxied through the OptimizedModule -- the consumers depend on this.
     assert len(result.transformer_blocks) == 1
     assert sum(p.numel() for p in result.parameters()) == sum(p.numel() for p in bare.parameters())
+
+
+def test_the_validated_modes_are_exactly_the_ones_torch_accepts():
+    """The Literal and torch's own set must not drift apart silently.
+
+    The five names were read off ``torch.compile``'s error message when the field
+    was tightened, which means a torch upgrade that adds or drops a mode leaves
+    the config refusing a value that now works -- or accepting one that no longer
+    does. This derives the set from torch's error text rather than restating the
+    list, so the two cannot disagree without a failure.
+    """
+    import re
+
+    with pytest.raises(RuntimeError) as excinfo:
+        torch.compile(torch.nn.Linear(2, 2), mode="__not_a_mode__")
+    message = str(excinfo.value)
+
+    match = re.search(r"should be one of: ([a-z0-9,\- ]+)", message)
+    assert match, f"torch's error no longer lists its modes: {message!r}"
+    torch_modes = {name.strip() for name in match.group(1).split(",") if name.strip()}
+
+    from typing import get_args
+
+    from llm.serving.config import ServingConfig
+
+    validated = set(get_args(ServingConfig.model_fields["compile_mode"].annotation))
+
+    assert validated == torch_modes, (
+        f"the config accepts {sorted(validated)} but this torch build accepts {sorted(torch_modes)}"
+    )
