@@ -313,3 +313,94 @@ def test_the_backend_forwards_the_processor_onto_the_engine_request():
     assert all(request.logits_processor is sentinel for request in recorded), (
         "the batched backend dropped config.logits_processor; the eager backend forwards it"
     )
+
+
+# --- the two backends must agree on logit_bias KEY TYPES -------------------
+#
+# `GenerationConfig.logit_bias` was annotated `dict[int, float]` while the
+# batched backend builds a pydantic `GenerationRequest` typed `dict[str, float]`
+# (JSON forces string keys on the wire). Three `cast(Any, ...)` calls papered
+# over the mismatch, so it did not show up in type checking — but at runtime an
+# int-keyed bias worked on eager and raised `ValidationError` on batched.
+# Measured: `GenerationConfig(logit_bias={2: -100.0})` generated fine on eager
+# and crashed on batched.
+
+
+def _equivalence_model_and_tokenizers():
+    """A model and tokenizer small enough to run both backends quickly."""
+    import torch as _torch
+
+    from llm.models.config import ModelConfig
+    from llm.models.decoder import DecoderModel
+    from llm.runtime.model_factory import decoder_kwargs_from_config
+    from llm.tokenization.simple_tokenizer import SimpleCharacterTokenizer
+
+    _torch.manual_seed(0)
+    tokenizer = SimpleCharacterTokenizer(["abcdefghij"])
+    config = ModelConfig(
+        vocab_size=tokenizer.vocab_size,
+        hidden_size=32,
+        num_layers=2,
+        num_heads=4,
+        max_seq_len=32,
+        dropout=0.0,
+    )
+    return DecoderModel(**decoder_kwargs_from_config(config)).eval(), tokenizer
+
+
+@pytest.mark.parametrize(
+    "logit_bias",
+    [{2: -100.0}, {"2": -100.0}],
+    ids=["int-keys", "str-keys"],
+)
+def test_logit_bias_works_on_both_backends_whatever_the_key_type(logit_bias):
+    """A programmatic caller should not have to stringify token ids."""
+    from llm.generation.backends import EagerGenerationBackend, GenerationConfig
+
+    model, tokenizer = _equivalence_model_and_tokenizers()
+    engine = _engine_with(tokenizer, "cpu", model)
+    batched = BatchedGenerationBackend(engine)
+    eager = EagerGenerationBackend()
+    config = GenerationConfig(max_new_tokens=4, temperature=0.0, logit_bias=logit_bias)
+
+    eager_text = eager.generate(model=model, tokenizer=tokenizer, prompt="ab", config=config)
+    batched_text = batched.generate(model=model, tokenizer=tokenizer, prompt="ab", config=config)
+
+    assert batched_text == eager_text, (
+        f"the backends disagree on logit_bias {logit_bias!r}: eager {eager_text!r} vs batched {batched_text!r}"
+    )
+
+
+@pytest.mark.parametrize(
+    "config_kwargs",
+    [
+        {"max_new_tokens": 4, "temperature": 0.0},
+        {"max_new_tokens": 4, "temperature": 0.0, "repetition_penalty": 3.0},
+        {"max_new_tokens": 4, "temperature": 0.0, "frequency_penalty": 1.5},
+        {"max_new_tokens": 4, "temperature": 0.0, "presence_penalty": 1.5},
+        {"max_new_tokens": 4, "temperature": 0.0, "top_k": 1},
+        {"max_new_tokens": 4, "temperature": 0.0, "logit_bias": {2: -100.0}},
+    ],
+    ids=["greedy", "repetition", "frequency", "presence", "top-k", "logit-bias"],
+)
+def test_eager_and_batched_agree_on_every_sampling_option(config_kwargs):
+    """The two implementations of one interface must produce the same tokens.
+
+    Each option is exercised with a real decode (not a stub that returns one
+    fixed character), so a field the batched path drops changes the text rather
+    than hiding behind an identical stub output.
+    """
+    from llm.generation.backends import EagerGenerationBackend, GenerationConfig
+
+    model, tokenizer = _equivalence_model_and_tokenizers()
+    engine = _engine_with(tokenizer, "cpu", model)
+    batched = BatchedGenerationBackend(engine)
+    eager = EagerGenerationBackend()
+    config = GenerationConfig(**config_kwargs)
+
+    eager_text = eager.generate(model=model, tokenizer=tokenizer, prompt="ab", config=config)
+    batched_text = batched.generate(model=model, tokenizer=tokenizer, prompt="ab", config=config)
+
+    assert batched_text == eager_text, (
+        f"{config_kwargs} produced different text: eager {eager_text!r} vs batched {batched_text!r}"
+    )

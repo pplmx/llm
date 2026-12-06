@@ -290,7 +290,7 @@ async def _chat_stream_generator(
     repetition_penalty: float,
     frequency_penalty: float,
     presence_penalty: float,
-    logit_bias: dict[str, float] | None,
+    logit_bias: dict[int | str, float] | None,
     logits_processor: Any = None,
 ) -> AsyncGenerator[str]:
     """Generate SSE stream for chat completions."""

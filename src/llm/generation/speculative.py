@@ -60,7 +60,7 @@ def _verify_speculative_tokens(
     repetition_penalty: float = 1.0,
     frequency_penalty: float = 0.0,
     presence_penalty: float = 0.0,
-    logit_bias: dict[int, float] | None = None,
+    logit_bias: dict[int | str, float] | None = None,
     tokenizer_vocab_size: int | None = None,
     pad_token_id: int | None = None,
     eos_token_id: int | list[int] | None = None,
@@ -282,7 +282,7 @@ def speculative_generate(
     repetition_penalty: float = 1.0,
     frequency_penalty: float = 0.0,
     presence_penalty: float = 0.0,
-    logit_bias: dict[int, float] | None = None,
+    logit_bias: dict[int | str, float] | None = None,
     seed: int | None = None,
     stop: str | list[str] | None = None,
 ):

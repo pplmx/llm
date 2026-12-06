@@ -75,7 +75,13 @@ class Sequence:
     repetition_penalty: float = 1.0
     frequency_penalty: float = 0.0
     presence_penalty: float = 0.0
-    logit_bias: dict[str, float] | None = None
+    # Token ids as keys, as an int OR the string form JSON forces on the wire.
+    # ``apply_logit_bias`` accepts ``Mapping[Any, float]`` and normalises, so the
+    # internal sequence does not need the wire constraint — and imposing it here
+    # made a ``GenerationConfig(logit_bias={2: -100.0})`` work on the eager
+    # backend and raise a pydantic ValidationError on the batched one, which the
+    # three ``cast(Any, ...)`` calls in ``generation/backends.py`` were covering.
+    logit_bias: dict[int | str, float] | None = None
     # Constrained-decoding hook (see ``llm.serving.json_grammar``). Typed
     # loosely so this internal model never has to import torch; the batched
     # engine applies it exactly where the eager backend does — after the
@@ -133,9 +139,9 @@ class GenerationRequest(BaseModel):
         le=2.0,
         description="OpenAI-compatible per-presence penalty.",
     )
-    logit_bias: dict[str, float] | None = Field(
+    logit_bias: dict[int | str, float] | None = Field(
         None,
-        description="OpenAI-compatible per-token additive bias. JSON keys are token ids (as strings); values are added to the affected logits before sampling.",
+        description="OpenAI-compatible per-token additive bias. JSON keys are token ids (as strings); int keys are accepted too, for programmatic callers.",
     )
     stream: bool = Field(False, description="Whether to use streaming output (SSE).")
     logits_processor: Any = Field(
@@ -354,9 +360,9 @@ class ChatCompletionRequest(BaseModel):
         description="OpenAI-compatible per-presence penalty.",
     )
     frequency_penalty: float = Field(0.0, ge=-2.0, le=2.0, description="OpenAI-compatible per-frequency penalty.")
-    logit_bias: dict[str, float] | None = Field(
+    logit_bias: dict[int | str, float] | None = Field(
         None,
-        description="OpenAI-compatible per-token additive bias. JSON keys are token ids (as strings); values are added to the affected logits before sampling.",
+        description="OpenAI-compatible per-token additive bias. JSON keys are token ids (as strings); int keys are accepted too, for programmatic callers.",
     )
 
     # --- Declared-but-unsupported OpenAI knobs -----------------------------

@@ -5,7 +5,7 @@ from __future__ import annotations
 import abc
 from collections.abc import Generator
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, cast, override
+from typing import TYPE_CHECKING, Any, override
 
 from llm.models.decoder import DecoderModel
 
@@ -24,7 +24,11 @@ class GenerationConfig:
     repetition_penalty: float = 1.0
     frequency_penalty: float = 0.0
     presence_penalty: float = 0.0
-    logit_bias: dict[int, float] | None = None
+    # Token ids as keys: int for programmatic callers, str when the value came
+    # off the OpenAI-compatible wire. Both backends accept both, which they did
+    # not before — see ``serving/schemas`` for the mismatch that made an
+    # int-keyed bias work on eager and raise on batched.
+    logit_bias: dict[int | str, float] | None = None
     use_cache: bool = True
     # OpenAI-compat ``stop``: generation halts the moment the streamed
     # output contains any of these as a suffix; the stop string itself
@@ -132,7 +136,7 @@ class EagerGenerationBackend(GenerationBackend):
             repetition_penalty=config.repetition_penalty,
             frequency_penalty=config.frequency_penalty,
             presence_penalty=config.presence_penalty,
-            logit_bias=cast(Any, config.logit_bias),
+            logit_bias=config.logit_bias,
             use_cache=config.use_cache,
             stop=config.stop,
         )
@@ -166,7 +170,7 @@ class BatchedGenerationBackend(GenerationBackend):
             repetition_penalty=config.repetition_penalty,
             frequency_penalty=config.frequency_penalty,
             presence_penalty=config.presence_penalty,
-            logit_bias=cast(Any, config.logit_bias),
+            logit_bias=config.logit_bias,
             # Constrained decoding: the eager backend forwards this and the
             # batched one did not, so ``response_format`` silently produced
             # unconstrained text on this backend (the shipped production
@@ -197,7 +201,7 @@ class BatchedGenerationBackend(GenerationBackend):
                 repetition_penalty=config.repetition_penalty,
                 frequency_penalty=config.frequency_penalty,
                 presence_penalty=config.presence_penalty,
-                logit_bias=cast(Any, config.logit_bias),
+                logit_bias=config.logit_bias,
                 logits_processor=config.logits_processor,
                 stop=config.stop,
             )
@@ -269,7 +273,7 @@ class SpeculativeDecodingBackend(GenerationBackend):
             repetition_penalty=config.repetition_penalty,
             frequency_penalty=config.frequency_penalty,
             presence_penalty=config.presence_penalty,
-            logit_bias=cast(Any, config.logit_bias),
+            logit_bias=config.logit_bias,
             stop=config.stop,
         )
 
