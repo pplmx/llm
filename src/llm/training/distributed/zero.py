@@ -15,6 +15,7 @@ all-gather restores a full, identical weight copy on every rank.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Iterable
 from typing import Any, overload
 
@@ -413,6 +414,15 @@ class ZeroStage2Optimizer(ZeroOptimizer):
         if self._world_size > 1:
             dist.all_reduce(total_sq, op=dist.ReduceOp.SUM, group=self._pg)
         global_norm = total_sq.sqrt()
+
+        # `nan <= 0` is False, so a NaN max_norm skipped the documented "<= 0
+        # disables clipping" return AND then failed `scale < 1.0` (also False for
+        # NaN), so the gradients were returned UNCLIPPED while the caller believed
+        # clipping was on. Measured: max_norm=1e-8 clips, max_norm=nan does not.
+        # `inf` is equally meaningless -- it would clip everything to zero, which
+        # is a different silent outcome, so both are refused rather than one.
+        if not math.isfinite(max_norm):
+            raise ValueError(f"max_norm must be finite, got {max_norm!r}")
 
         if max_norm <= 0:
             return global_norm

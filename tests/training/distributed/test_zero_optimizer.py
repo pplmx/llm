@@ -1083,3 +1083,61 @@ def test_zero_stage2_inherits_the_same_constructor_guards() -> None:
         ZeroStage2Optimizer(lambda owned: torch.optim.SGD(owned, lr=0.1), model.parameters(), rank=0, world_size=0)
     with pytest.raises(ValueError, match="out of range for world_size 2"):
         ZeroStage2Optimizer(lambda owned: torch.optim.SGD(owned, lr=0.1), model.parameters(), rank=5, world_size=2)
+
+
+# --- max_norm validation (single-process, world_size=1) ---------------------
+
+
+def _stage2_single_process():
+    params = [nn.Parameter(torch.ones(4)), nn.Parameter(torch.ones(2, 2))]
+    for p in params:
+        p.grad = torch.ones_like(p) * 10.0
+    optimizer = ZeroStage2Optimizer(
+        lambda ps: torch.optim.SGD(ps, lr=0.1),
+        params,
+        rank=0,
+        world_size=1,
+    )
+    return optimizer, params
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+def test_clip_gradients_globally_refuses_a_non_finite_max_norm(bad):
+    """NaN skipped BOTH the "no clip" convention and the clip itself.
+
+    ``nan <= 0`` is False, so the documented ``<= 0`` early return did not fire,
+    and ``scale = nan / coefficient`` then made ``scale < 1.0`` False too, so the
+    gradients came back **unclipped** while the caller believed clipping was on.
+    Measured before the guard: ``max_norm=1e-8`` clipped and ``max_norm=nan`` did
+    not.
+    """
+    optimizer, _ = _stage2_single_process()
+
+    with pytest.raises(ValueError, match="max_norm must be finite"):
+        optimizer.clip_gradients_globally(max_norm=bad)
+
+
+def test_clip_gradients_globally_still_clips_a_finite_max_norm():
+    """The guard must not disable the clipping it was added beside."""
+    optimizer, params = _stage2_single_process()
+    before = [p.grad.detach().clone() for p in params]
+
+    global_norm = optimizer.clip_gradients_globally(max_norm=1e-8)
+
+    after = [p.grad.detach() for p in params]
+    assert float(global_norm) > 1e-8, "the fixture gradients must exceed max_norm"
+    assert any(not torch.equal(a, b) for a, b in zip(before, after, strict=True)), "no gradient was rescaled"
+    clipped_norm = float(torch.sqrt(sum(g.pow(2).sum() for g in after)))
+    assert clipped_norm <= 1e-8 + 1e-12, f"norm after clipping is {clipped_norm}, above max_norm"
+
+
+def test_a_zero_max_norm_disables_clipping_as_documented():
+    """``max_norm <= 0`` is the engine's "no clip" convention, not an error."""
+    optimizer, params = _stage2_single_process()
+    before = [p.grad.detach().clone() for p in params]
+
+    optimizer.clip_gradients_globally(max_norm=0.0)
+
+    assert all(torch.equal(a, p.grad) for a, p in zip(before, params, strict=True)), (
+        "max_norm=0 must not modify gradients"
+    )
