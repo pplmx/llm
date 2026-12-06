@@ -20,6 +20,7 @@
 | pytest markers / 配置                               | [pytest.toml](pytest.toml)                                                     |
 | 全部 `just` 命令                                    | [Justfile](Justfile)                                                           |
 | 缺陷排查手法与检查清单（改代码前先读 §3/§4）        | [docs/audits/2026-11-19-defect-hunt-retrospective.md](docs/audits/2026-11-19-defect-hunt-retrospective.md) |
+| 覆盖率导向补测与审计者失误模式                    | [docs/audits/2026-12-07-continuous-iteration-retrospective.md](docs/audits/2026-12-07-continuous-iteration-retrospective.md) |
 
 ## 2. 仓库地图
 
