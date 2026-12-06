@@ -707,3 +707,108 @@ class TestTheUnknownKeyContractIsStatedConsistently:
             "the guide must state that an unknown key is REJECTED; it previously said the key was "
             "silently ignored, which tells the reader the config still loads"
         )
+
+
+# --- every ADR must be reachable in the site navigation --------------------
+#
+# `mkdocs build --strict` does NOT catch this: a markdown file that exists but is
+# not named in `nav` is only reported at INFO level ("The following pages exist
+# in the docs directory, but are not included in the 'nav' configuration"), and
+# --strict promotes WARNINGs only. ADR 014-017 were therefore published to disk
+# and invisible to every reader of the docs site, including ADR-017 -- the design
+# record for the structured-output grammar -- while ADR 001-013 were all in the
+# nav. The existing navigation tests only check the OTHER direction (a nav entry
+# pointing at a missing file), so nothing noticed.
+#
+# `mkdocs.yml`'s ``exclude_docs`` lists the archives that are deliberately not
+# published (audits/, superpowers/, agents/, adr/template.md), so this check is
+# scoped to the ADRs that are meant to be read.
+
+
+def _adr_files() -> list[pathlib.Path]:
+    """Every numbered ADR on disk, README and template excluded."""
+    return sorted(p for p in (_DOCS / "adr").glob("*.md") if p.stem.split("-")[0].isdigit())
+
+
+def _excluded_doc_globs() -> list[str]:
+    """The ``exclude_docs`` globs from mkdocs.yml, as plain strings."""
+    config = (_DOCS.parent / "mkdocs.yml").read_text(encoding="utf-8")
+    match = re.search(r"^exclude_docs:\s*\|\n((?:[ \t]+\S.*\n)+)", config, re.MULTILINE)
+    assert match, "mkdocs.yml no longer has an exclude_docs block — this check needs updating"
+    return [line.strip() for line in match.group(1).splitlines() if line.strip()]
+
+
+def test_every_published_adr_appears_in_the_navigation():
+    """An ADR nobody can reach from the site is not a published decision.
+
+    The ADR index (`docs/adr/README.md`) links every one of them, but a reader
+    navigates the site, not the repository: a record absent from `nav` is
+    invisible in the sidebar, and the build reports it only at INFO level.
+    """
+    # Plain text, not ``yaml.safe_load``: mkdocs.yml carries custom tags
+    # (``!!python/name:...``) that a safe loader refuses, and all this check needs
+    # is whether each filename appears in the file at all.
+    nav_text = (_DOCS.parent / "mkdocs.yml").read_text(encoding="utf-8")
+    adrs = _adr_files()
+    assert len(adrs) >= 15, f"only {len(adrs)} ADRs found — the glob probably broke"
+
+    missing = [p.name for p in adrs if p.name not in nav_text]
+    assert not missing, "these ADRs exist but are not in mkdocs.yml nav, so the site hides them:\n  " + "\n  ".join(
+        missing
+    )
+
+
+def test_the_adr_navigation_check_can_actually_fail():
+    """Guard the guard: the scan must flag a name that is genuinely absent.
+
+    Written because the check above would pass vacuously if the glob stopped
+    matching — an empty file list satisfies "no missing entries" perfectly.
+    """
+    nav_text = (_DOCS.parent / "mkdocs.yml").read_text(encoding="utf-8")
+    absent = [p.name for p in _adr_files() if f"999-{p.name}" not in nav_text]
+    assert absent, "the fixture has no ADR to test the negative case with"
+    # A name that is not in the file must not be reported as present.
+    assert "999-not-a-real-adr.md" not in nav_text
+
+
+def test_exclude_docs_covers_every_unpublished_doc_tree():
+    """The archives that are on disk but not in nav must be DECLARED excluded.
+
+    This is what makes the ADR check meaningful: ``audits/``, ``superpowers/`` and
+    ``agents/`` are intentionally unpublished, and ``exclude_docs`` is where that
+    intent is recorded. A markdown tree that is neither in ``nav`` nor excluded is
+    the exact state ADR 014-017 were found in.
+    """
+    nav_text = (_DOCS.parent / "mkdocs.yml").read_text(encoding="utf-8")
+    excluded = _excluded_doc_globs()
+    assert "audits/*" in excluded, f"expected audits/* in exclude_docs, got {excluded}"
+
+    published = [
+        p
+        for p in _all_docs()
+        if p.name not in nav_text
+        and not any(
+            p.relative_to(_DOCS).as_posix().startswith(g.rstrip("*").rstrip("/")) for g in excluded if g.endswith("/*")
+        )
+    ]
+    # Only the ADR template is expected to be neither published nor excluded.
+    unexpected = [p.relative_to(_DOCS).as_posix() for p in published if p.name != "template.md"]
+    assert not unexpected, "these docs are neither in nav nor declared in exclude_docs:\n  " + "\n  ".join(unexpected)
+
+
+def test_every_adr_in_the_index_is_also_in_the_navigation():
+    """The index and the nav must agree, so a new ADR cannot land in only one.
+
+    `docs/adr/README.md` is the catalogue; `mkdocs.yml` is what the sidebar
+    shows. An ADR added to one but not the other is reachable by exactly one
+    route, which is how 014-017 ended up hidden.
+    """
+    index = (_DOCS / "adr" / "README.md").read_text(encoding="utf-8")
+    nav_text = (_DOCS.parent / "mkdocs.yml").read_text(encoding="utf-8")
+
+    # The index links ADRs as (NNN-slug.md); collect those names.
+    linked = set(re.findall(r"\((\d{3}-[\w-]+\.md)\)", index))
+    assert len(linked) >= 15, f"only {len(linked)} ADR links parsed from the index — the regex broke"
+
+    missing = sorted(name for name in linked if name not in nav_text)
+    assert not missing, f"ADR index links these, but nav does not show them: {missing}"
