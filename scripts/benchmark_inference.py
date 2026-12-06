@@ -1,6 +1,7 @@
 import math
 import statistics
 import time
+from typing import Literal, cast
 
 import typer
 
@@ -9,6 +10,16 @@ from llm.serving.config import ServingConfig
 from llm.serving.loader import load_model_and_tokenizer
 from llm.serving.schemas import GenerationRequest
 from llm.tokenization.tokenizer import BaseTokenizer
+
+#: The modes ``torch.compile`` accepts, verified against this environment.
+_COMPILE_MODES: tuple[str, ...] = (
+    "default",
+    "lite",
+    "reduce-overhead",
+    "max-autotune-no-cudagraphs",
+    "max-autotune",
+)
+_CompileMode = Literal["default", "lite", "reduce-overhead", "max-autotune-no-cudagraphs", "max-autotune"]
 
 app = typer.Typer(pretty_exceptions_show_locals=False)
 
@@ -162,22 +173,32 @@ def main(
     # compiled number on its own says nothing: the question compile answers is
     # "faster than NOT compiling", and that comparison has to be in the same
     # table.
-    runs_to_measure: list[tuple[str, bool]] = []
+    # Carries the mode itself rather than parsing it back out of the label:
+    # label is built by ``f"{impl}/{mode}"``, so ``split`` returns a plain str
+    # and the Literal type would be lost on the way back to the config.
+    runs_to_measure: list[tuple[str, bool, str | None]] = []
     if compile_mode:
         for impl in attn_impl:
-            runs_to_measure.append((f"{impl}/eager", False))
-            runs_to_measure.extend((f"{impl}/{mode}", True) for mode in compile_mode)
+            runs_to_measure.append((f"{impl}/eager", False, None))
+            runs_to_measure.extend((f"{impl}/{mode}", True, mode) for mode in compile_mode)
     else:
-        runs_to_measure = [(impl, compile) for impl in attn_impl]
+        runs_to_measure = [(impl, compile, None) for impl in attn_impl]
 
     results: list[tuple[str, float, float]] = []
 
-    for label, use_compile in runs_to_measure:
+    for label, use_compile, mode in runs_to_measure:
         impl = label.split("/", 1)[0]
         config = ServingConfig(device=device, attn_impl=impl)
         config.compile_model = use_compile
-        if use_compile and "/" in label:
-            config.compile_mode = label.split("/", 1)[1]
+        if use_compile and mode is not None:
+            # typer cannot express ``list[Literal[...]]`` ("List types with
+            # complex sub-types are not currently supported"), so the option stays
+            # list[str] and the allowed set is enforced here. Without this an
+            # unknown mode reached torch.compile, whose error names PyTorch's own
+            # list rather than the flag the user typed.
+            if mode not in _COMPILE_MODES:
+                raise typer.BadParameter(f"unknown --compile-mode {mode!r}; choose from {', '.join(_COMPILE_MODES)}")
+            config.compile_mode = cast(_CompileMode, mode)
 
         try:
             model, tokenizer = load_model_and_tokenizer(config)

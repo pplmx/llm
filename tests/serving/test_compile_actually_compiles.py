@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import pytest
 import torch
+from pydantic import ValidationError
 
 from llm.serving.config import ServingConfig
 from llm.serving.loader import _compile_if_requested
@@ -45,7 +46,18 @@ def test_the_flag_off_returns_the_model_untouched():
     assert _compile_if_requested(model, config) is model
 
 
-def test_the_configured_mode_is_forwarded(monkeypatch):
+@pytest.mark.parametrize(
+    "mode",
+    ["default", "lite", "reduce-overhead", "max-autotune-no-cudagraphs", "max-autotune"],
+)
+def test_the_configured_mode_is_forwarded(monkeypatch, mode):
+    """Every mode torch accepts must reach ``torch.compile`` unchanged.
+
+    Parametrised over all five because the field used to be a bare ``str`` whose
+    description named only three: a value outside the documented set was accepted
+    by the config and rejected later by ``torch.compile``, at server start, with
+    PyTorch's own list rather than a message pointing at the config.
+    """
     captured: dict = {}
 
     def _spy(model, **kwargs):
@@ -53,12 +65,18 @@ def test_the_configured_mode_is_forwarded(monkeypatch):
         return model
 
     monkeypatch.setattr(torch, "compile", _spy)
-    config = ServingConfig(compile_model=True, device="cpu", compile_mode="reduce-overhead")
+    config = ServingConfig(compile_model=True, device="cpu", compile_mode=mode)
 
     _compile_if_requested(torch.nn.Linear(4, 4), config)
 
-    assert captured["mode"] == "reduce-overhead"
+    assert captured["mode"] == mode
     assert captured["dynamic"] is True, "dynamic=True keeps variable lengths from recompiling per shape"
+
+
+def test_an_unknown_mode_is_refused_by_the_config():
+    """The config validates the mode, so the failure names the field, not PyTorch's list."""
+    with pytest.raises(ValidationError):
+        ServingConfig(compile_mode="bogus-mode")
 
 
 def test_a_quantized_blob_is_skipped_rather_than_compiled(caplog):

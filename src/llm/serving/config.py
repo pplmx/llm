@@ -1,7 +1,7 @@
 import logging
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 from pydantic import Field, field_validator, model_validator
@@ -42,11 +42,11 @@ class ServingConfig(BaseSettings):
     # ``load_model_and_tokenizer``: effective on CUDA for plain DecoderModel
     # checkpoints (skipped with a warning for quantized blobs / CPU serving).
     compile_model: bool = False
-    compile_mode: str = Field(
+    compile_mode: Literal["default", "lite", "reduce-overhead", "max-autotune-no-cudagraphs", "max-autotune"] = Field(
         "default",
         description=(
-            "torch.compile mode when compile_model is on: 'default', "
-            "'reduce-overhead' or 'max-autotune'. Measured on this repo's CPU: "
+            "torch.compile mode when compile_model is on. The five names torch itself "
+            "accepts (verified against this environment). Measured on this repo's CPU: "
             "about 1.6x over eager on a 2-layer decoder."
         ),
     )
