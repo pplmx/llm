@@ -273,6 +273,14 @@ GATE_RECIPES = {
 }
 
 
+#: ``test-*`` recipes that are NOT gates: they re-run a marker set another recipe
+#: already covers, changing only how it is executed. ``test-parallel`` runs the
+#: same CPU-clean selection as ``test-fast`` through xdist, so listing it beside
+#: the gates would suggest it proves something extra. (It also needs a host whose
+#: GPUs can host the worker count -- ``-n 8`` contends on this one.)
+NOT_GATES = {"test-parallel"}
+
+
 def test_agents_md_lists_every_gate_recipe() -> None:
     """A gate absent from the agent-facing list is a gate nobody runs."""
     agents = (REPO_ROOT / "AGENTS.md").read_text(encoding="utf-8")
@@ -301,6 +309,6 @@ def test_the_gate_set_covers_the_recipes_that_run_tests() -> None:
     check entirely, which is the same blind spot that let three gates go unlisted.
     """
     test_recipes = {name for name in _listed() if name.startswith("test-")}
-    unclassified = sorted(test_recipes - GATE_RECIPES - {"test-parallel"})
+    unclassified = sorted(test_recipes - GATE_RECIPES - NOT_GATES)
 
     assert not unclassified, f"these test-* recipes are neither in GATE_RECIPES nor deliberately exempt: {unclassified}"
