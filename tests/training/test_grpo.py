@@ -332,3 +332,49 @@ def test_a_constant_group_yields_zero_advantage():
     assert torch.allclose(advantages, torch.zeros_like(advantages)), (
         f"a constant reward group produced {advantages.tolist()} instead of zeros"
     )
+
+
+# --- _per_token_log_probs: the shift and its guard -------------------------
+#
+# The docstring calls out the exact bug this prevents: gathering ``ids[t]`` from
+# ``logits[t]`` instead of the shifted pair lets the model inflate the objective
+# by copying its own input tokens (the embedding leaks through the residual
+# stream) and adds a spurious t=0 "self-prediction" term. The SFT and DPO tasks
+# each pin their equivalent guard; this one had no test at all.
+
+
+def test_per_token_log_probs_is_the_shifted_next_token_distribution():
+    """``logits[t]`` must score ``ids[t+1]``, never ``ids[t]``."""
+    import torch
+    from torch.nn import functional as functional
+
+    from llm.training.tasks.grpo_task import GRPOTask
+
+    torch.manual_seed(0)
+    logits = torch.randn(1, 4, 6)
+    ids = torch.tensor([[0, 1, 2, 3]])
+
+    got = GRPOTask._per_token_log_probs(logits, ids)
+
+    want = functional.log_softmax(logits[..., :-1, :], dim=-1).gather(-1, ids[..., 1:].unsqueeze(-1)).squeeze(-1)
+    assert got.shape == (1, 3), f"one score per SHIFTED position, got {tuple(got.shape)}"
+    assert torch.allclose(got, want), "the shift does not match gathering ids[..., 1:] from logits[..., :-1]"
+
+    # And it is genuinely NOT the un-shifted factorization.
+    unshifted = functional.log_softmax(logits, dim=-1).gather(-1, ids.unsqueeze(-1)).squeeze(-1)
+    assert unshifted.shape[-1] != got.shape[-1], (
+        "the un-shifted form has a different width, so this test could not tell them apart"
+    )
+
+
+def test_per_token_log_probs_refuses_a_single_token_sequence():
+    """A length-1 sequence has no next token, so a score would be fabricated."""
+    import torch
+
+    from llm.training.tasks.grpo_task import GRPOTask
+
+    logits = torch.randn(2, 1, 5)
+    ids = torch.tensor([[1], [2]])
+
+    with pytest.raises(ValueError, match="sequence length must be > 1"):
+        GRPOTask._per_token_log_probs(logits, ids)
