@@ -319,6 +319,18 @@ GUARDS: tuple[Guard, ...] = (
         broken="        return self.build_optimizer(nn.Linear(8, 8).parameters())",
         test="tests/training/tasks/test_build_optimizer_for.py",
     ),
+    # --- a config field that must stay validated ------------------------------
+    #
+    # Easy for a later refactor to "simplify" back to str; that would silently
+    # disable three tests at once (the env round trip, the rejection case and the
+    # parametrised forwarding), and the suite would stay green.
+    Guard(
+        name="compile-mode-validated",
+        source="src/llm/serving/config.py",
+        fixed='    compile_mode: Literal["default", "lite", "reduce-overhead", "max-autotune-no-cudagraphs", "max-autotune"] = Field(',
+        broken="    compile_mode: str = Field(",
+        test="tests/test_serving_env_doc_coverage.py",
+    ),
 )
 
 
