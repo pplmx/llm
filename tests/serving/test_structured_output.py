@@ -1119,3 +1119,148 @@ def test_a_conforming_reply_logs_nothing_on_either_route(structured_client, capl
 
     reports = [r.getMessage() for r in caplog.records if "did not validate" in r.getMessage()]
     assert not reports, f"a conforming reply was reported as invalid: {reports}"
+
+
+# --- schema keywords that were silently ignored ----------------------------
+#
+# ``validate_against_schema`` documented five keywords and enforced those, but
+# ten more that a caller would reasonably expect were dropped without a word. A
+# schema asking for ``{"age": {"minimum": 18}}`` reported a reply of
+# ``{"age": 5}`` as valid, so the server certified a response the caller's own
+# JSON Schema validation would reject. That is worse than checking nothing: the
+# report is what the caller trusted.
+
+
+_BOUNDARY_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "age": {"type": "integer", "minimum": 18, "maximum": 120},
+        "name": {"type": "string", "minLength": 2, "maxLength": 10, "pattern": "^[A-Z][a-z]+$"},
+        "score": {"type": "number", "multipleOf": 0.5},
+        "tags": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 3, "uniqueItems": True},
+        "kind": {"const": "person"},
+    },
+    "required": ["age", "name", "score", "tags", "kind"],
+}
+
+
+def _conforming_person() -> str:
+    return json.dumps({"age": 30, "name": "Ann", "score": 1.5, "tags": ["a", "b"], "kind": "person"})
+
+
+def test_every_boundary_keyword_is_enforced_end_to_end():
+    """A schema is only a contract if the boundaries in it are checked.
+
+    Each case below was measured as ``[]`` (reported valid) before the keywords
+    were implemented.
+    """
+    from llm.serving.json_grammar import check_completion_against_schema
+
+    assert check_completion_against_schema(_conforming_person(), _BOUNDARY_SCHEMA) == []
+
+    violations = {
+        "age minimum": {"age": 5},
+        "age maximum": {"age": 200},
+        "name minLength": {"name": "A"},
+        "name maxLength": {"name": "Aaaaaaaaaaaa"},
+        "name pattern": {"name": "ann"},
+        "score multipleOf": {"score": 1.3},
+        "tags minItems": {"tags": []},
+        "tags maxItems": {"tags": ["a", "b", "c", "d"]},
+        "tags uniqueItems": {"tags": ["a", "a"]},
+        "kind const": {"kind": "robot"},
+    }
+    valid = json.loads(_conforming_person())
+    for label, override in violations.items():
+        broken = {**valid, **override}
+        problems = check_completion_against_schema(json.dumps(broken), _BOUNDARY_SCHEMA)
+        assert problems, f"{label} was not enforced: {json.dumps(broken)} reported as valid"
+
+
+@pytest.mark.parametrize(
+    ("schema", "value"),
+    [
+        ({"minimum": 10}, 10),  # inclusive: the boundary itself is allowed
+        ({"maximum": 10}, 10),
+        ({"exclusiveMinimum": 10}, 11),
+        ({"exclusiveMaximum": 10}, 9),
+        ({"multipleOf": 0.1}, 0.3),  # float division must not false-positive
+        ({"minLength": 2}, "ab"),
+        ({"maxLength": 2}, "ab"),
+        ({"pattern": "^[a-z]+$"}, "abc"),
+        ({"minItems": 2}, [1, 2]),
+        ({"maxItems": 1}, [1]),
+        ({"uniqueItems": True}, [1, 2]),
+        ({"uniqueItems": True}, [{"a": 1}, {"b": 2}]),
+        ({"const": 7}, 7),
+    ],
+)
+def test_a_value_inside_the_boundary_is_not_reported(schema, value):
+    """The boundaries must be inclusive/off-by-one-correct, not merely present.
+
+    A checker that fires on legal values trains callers to ignore it, which is
+    the same failure as not checking at all.
+    """
+    from llm.serving.json_grammar import validate_against_schema
+
+    assert validate_against_schema(value, schema) == []
+
+
+@pytest.mark.parametrize(
+    ("schema", "value", "fragment"),
+    [
+        ({"minimum": 10}, 9, "minimum"),
+        ({"maximum": 10}, 11, "maximum"),
+        ({"exclusiveMinimum": 10}, 10, "greater than"),
+        ({"exclusiveMaximum": 10}, 10, "less than"),
+        ({"multipleOf": 3}, 7, "multiple"),
+        ({"minLength": 3}, "ab", "minLength"),
+        ({"maxLength": 1}, "ab", "maxLength"),
+        ({"pattern": "^a+$"}, "b", "pattern"),
+        ({"minItems": 2}, [1], "minItems"),
+        ({"maxItems": 1}, [1, 2], "maxItems"),
+        ({"uniqueItems": True}, [1, 1], "duplicate"),
+        ({"const": 7}, 8, "constant"),
+    ],
+)
+def test_a_value_outside_the_boundary_is_reported_with_its_keyword(schema, value, fragment):
+    """The message must name the constraint, so a caller can act on it."""
+    from llm.serving.json_grammar import validate_against_schema
+
+    problems = validate_against_schema(value, schema)
+    assert problems, f"{value!r} should violate {schema}"
+    assert any(fragment in problem for problem in problems), problems
+
+
+def test_a_boolean_does_not_satisfy_a_numeric_boundary():
+    """``True`` is an ``int`` in Python but not a JSON number.
+
+    Without the guard, ``True >= 1`` made a boolean satisfy ``minimum: 1``.
+    """
+    from llm.serving.json_grammar import validate_against_schema
+
+    assert validate_against_schema(True, {"type": "integer", "minimum": 1})
+
+
+def test_an_unparsable_pattern_does_not_blame_the_reply():
+    """A broken regex is the schema author's error, not the model's.
+
+    Reporting the reply as invalid would send a caller chasing the model for a
+    mistake in its own schema. Skipping the constraint is the honest degradation.
+    """
+    from llm.serving.json_grammar import validate_against_schema
+
+    assert validate_against_schema("anything", {"pattern": "[unclosed"}) == []
+
+
+def test_boundaries_are_checked_inside_nested_structures():
+    """A boundary on a nested property must be enforced, with its JSON path."""
+    from llm.serving.json_grammar import validate_against_schema
+
+    schema = {
+        "type": "object",
+        "properties": {"items": {"type": "array", "items": {"type": "integer", "minimum": 0}}},
+    }
+    problems = validate_against_schema({"items": [1, -2]}, schema)
+    assert problems
+    assert any("$.items[1]" in problem for problem in problems), problems

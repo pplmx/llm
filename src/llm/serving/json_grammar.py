@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 from dataclasses import dataclass, field
 
 # Every character valid JSON can contain. Used to bound the vocabulary scan: a
@@ -534,11 +535,26 @@ def schema_to_instruction(name: str, schema: dict, description: str | None = Non
 def validate_against_schema(value: object, schema: dict) -> list[str]:
     """Best-effort structural validation of ``value`` against ``schema``.
 
-    Deliberately minimal and dependency-free: it checks the constraints that are
-    cheap and that a caller most often relies on (``type``, ``required``,
-    ``properties`` recursion, ``enum``, ``items``). Anything else is ignored
-    rather than guessed at. ``jsonschema`` is not a project dependency, and
-    pulling one in for this would be a heavier decision than the feature warrants.
+    Deliberately minimal and dependency-free. It checks the constraints a caller
+    most often relies on and that are cheap to enforce without a schema engine:
+
+    * structure — ``type``, ``required``, ``properties`` recursion, ``items``,
+      ``additionalProperties: false``
+    * values — ``enum``, ``const``
+    * boundaries — ``minimum`` / ``maximum``, ``exclusiveMinimum`` /
+      ``exclusiveMaximum``, ``multipleOf``
+    * text — ``minLength`` / ``maxLength``, ``pattern``
+    * lists — ``minItems`` / ``maxItems``, ``uniqueItems``
+
+    A keyword outside that set is ignored rather than guessed at, and that is the
+    honest limit of this function. It is NOT a licence to ignore the common ones:
+    every boundary keyword above was silently ignored before, so a schema asking
+    for ``{"age": {"minimum": 18}}`` reported a reply of ``{"age": 5}`` as valid.
+    A caller checking our answer against its own JSON Schema would then fail at
+    runtime on a response this server had already certified — which is worse than
+    reporting nothing, because the report is what the caller trusted.
+    ``jsonschema`` is not a project dependency, and adding it stays a separate
+    decision; these keywords are cheap enough to honour directly.
 
     Returns a list of human-readable problems; empty means it passed.
     """
@@ -565,6 +581,37 @@ def check_completion_against_schema(completion: str, schema: dict) -> list[str]:
     return validate_against_schema(value, schema)
 
 
+def _validate_number(value: int | float, schema: dict, *, path: str, problems: list[str]) -> None:
+    """Numeric boundaries: ``minimum``/``maximum`` and their exclusive forms, ``multipleOf``."""
+    minimum = schema.get("minimum")
+    if isinstance(minimum, (int, float)) and not isinstance(minimum, bool) and value < minimum:
+        problems.append(f"{path}: {value} is less than the minimum {minimum}")
+    maximum = schema.get("maximum")
+    if isinstance(maximum, (int, float)) and not isinstance(maximum, bool) and value > maximum:
+        problems.append(f"{path}: {value} is greater than the maximum {maximum}")
+    exclusive_minimum = schema.get("exclusiveMinimum")
+    if (
+        isinstance(exclusive_minimum, (int, float))
+        and not isinstance(exclusive_minimum, bool)
+        and value <= exclusive_minimum
+    ):
+        problems.append(f"{path}: {value} must be greater than {exclusive_minimum}")
+    exclusive_maximum = schema.get("exclusiveMaximum")
+    if (
+        isinstance(exclusive_maximum, (int, float))
+        and not isinstance(exclusive_maximum, bool)
+        and value >= exclusive_maximum
+    ):
+        problems.append(f"{path}: {value} must be less than {exclusive_maximum}")
+    multiple_of = schema.get("multipleOf")
+    if isinstance(multiple_of, (int, float)) and not isinstance(multiple_of, bool) and multiple_of != 0:
+        # ``round`` guards float division: 0.3 / 0.1 is 2.9999999999999996, which
+        # would report a legitimate multiple as invalid.
+        quotient = value / multiple_of
+        if round(quotient, 9) % 1 != 0:
+            problems.append(f"{path}: {value} is not a multiple of {multiple_of}")
+
+
 def _validate(value: object, schema: dict, *, path: str, problems: list[str]) -> None:
     if not isinstance(schema, dict):
         return
@@ -576,6 +623,33 @@ def _validate(value: object, schema: dict, *, path: str, problems: list[str]) ->
 
     if "enum" in schema and isinstance(schema["enum"], list) and value not in schema["enum"]:
         problems.append(f"{path}: {value!r} is not one of {schema['enum']!r}")
+
+    if "const" in schema and value != schema["const"]:
+        problems.append(f"{path}: {value!r} is not the required constant {schema['const']!r}")
+
+    # Numeric boundaries. ``bool`` is an ``int`` in Python but not a JSON number,
+    # and treating True as 1 would let a boolean satisfy "minimum: 1".
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        _validate_number(value, schema, path=path, problems=problems)
+
+    if isinstance(value, str):
+        minimum_length = schema.get("minLength")
+        if isinstance(minimum_length, int) and len(value) < minimum_length:
+            problems.append(f"{path}: shorter than minLength {minimum_length} (got {len(value)})")
+        maximum_length = schema.get("maxLength")
+        if isinstance(maximum_length, int) and len(value) > maximum_length:
+            problems.append(f"{path}: longer than maxLength {maximum_length} (got {len(value)})")
+        pattern = schema.get("pattern")
+        if isinstance(pattern, str):
+            try:
+                matches = re.search(pattern, value) is not None
+            except re.error:
+                # An unparsable pattern is the schema author's error, not the
+                # model's: reporting the reply as invalid would blame the wrong
+                # side, so the constraint is skipped.
+                matches = True
+            if not matches:
+                problems.append(f"{path}: {value!r} does not match pattern {pattern!r}")
 
     if isinstance(value, dict):
         properties = schema.get("properties")
@@ -592,6 +666,22 @@ def _validate(value: object, schema: dict, *, path: str, problems: list[str]) ->
                     problems.append(f"{path}: unexpected property {key!r}")  # noqa: PERF401
 
     if isinstance(value, list):
+        minimum_items = schema.get("minItems")
+        if isinstance(minimum_items, int) and len(value) < minimum_items:
+            problems.append(f"{path}: fewer than minItems {minimum_items} (got {len(value)})")
+        maximum_items = schema.get("maxItems")
+        if isinstance(maximum_items, int) and len(value) > maximum_items:
+            problems.append(f"{path}: more than maxItems {maximum_items} (got {len(value)})")
+        if schema.get("uniqueItems") is True:
+            # JSON has no set type, so compare on a canonical serialisation:
+            # ``[1, 1]`` and ``[{"a": 1}, {"a": 1}]`` are both duplicates.
+            seen: set[str] = set()
+            for index, item in enumerate(value):
+                marker = json.dumps(item, sort_keys=True)
+                if marker in seen:
+                    problems.append(f"{path}[{index}]: duplicate item under uniqueItems")
+                    break
+                seen.add(marker)
         item_schema = schema.get("items")
         if isinstance(item_schema, dict):
             for index, item in enumerate(value):
