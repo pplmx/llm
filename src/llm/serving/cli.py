@@ -69,6 +69,17 @@ def serve(
     main(cfg)
 
 
+#: Truthy spellings accepted for ``LLM_SERVING_RELOAD``. Uvicorn's watcher
+#: conflicts with the app import path, so this stays an explicit dev-only opt-in
+#: rather than a config field anyone can flip without reading the docs.
+_RELOAD_TRUTHY = ("1", "true", "yes")
+
+
+def _reload_enabled() -> bool:
+    """Whether ``LLM_SERVING_RELOAD`` asks for uvicorn's auto-reload."""
+    return os.environ.get("LLM_SERVING_RELOAD", "").lower() in _RELOAD_TRUTHY
+
+
 def main(config: ServingConfig | None = None) -> None:
     """Entry point for the ``llm serve`` CLI.
 
@@ -102,7 +113,7 @@ def main(config: ServingConfig | None = None) -> None:
 
     _api.apply_config(config)
 
-    reload = os.environ.get("LLM_SERVING_RELOAD", "").lower() in ("1", "true", "yes")
+    reload = _reload_enabled()
     # Imported lazily so ``main`` is cheap to import (e.g. for `--help`).
     import uvicorn
 
