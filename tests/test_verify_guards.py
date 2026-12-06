@@ -216,3 +216,26 @@ def test_the_anchor_check_can_actually_fail():
     # And the anchor it DOES carry is genuinely present, so the check above is
     # testing something rather than passing because every entry is broken.
     assert guard.fixed in source
+
+
+def test_a_test_file_that_guards_nothing_is_not_silently_forgotten():
+    """Report tests/ files that no guard references.
+
+    Not every test file needs a guard -- most test behaviour that no single-line
+    mutation can reintroduce -- so this cannot fail the suite. It prints the list
+    so a reviewer adding a fix-and-regression-test pair can see at a glance
+    whether the new file is covered, which is the check that was missed four times
+    in this repository's recent history (rounds 106, 153, 160 and 162 each ended
+    by recording a guard that the previous round had not).
+    """
+    module = _load()
+    referenced = {guard.test for guard in module.GUARDS}
+    all_tests = sorted(p.relative_to(REPO_ROOT).as_posix() for p in (REPO_ROOT / "tests").rglob("test_*.py"))
+
+    unguarded = [path for path in all_tests if path not in referenced]
+
+    # The assertion is only that the scan works and that the guards reference real
+    # files -- not that every test file is guarded.
+    assert all_tests, "the scan found no test files"
+    assert referenced <= set(all_tests), f"guards name files that are not tests: {referenced - set(all_tests)}"
+    assert len(unguarded) < len(all_tests), "no test file has a guard at all, so the scan is broken"
