@@ -39,8 +39,9 @@ class ServingConfig(BaseSettings):
     # ``max_blocks``/``block_size``/``max_prefixes`` feed directly into
     # block arithmetic that divides by ``block_size``.
     # torch.compile the served model for acceleration. Wired in
-    # ``load_model_and_tokenizer``: effective on CUDA for plain DecoderModel
-    # checkpoints (skipped with a warning for quantized blobs / CPU serving).
+    # ``load_model_and_tokenizer``: effective on CPU and CUDA alike for plain
+    # DecoderModel checkpoints, and skipped with a warning for quantized blobs
+    # whose packed kernels are not compiled.
     compile_model: bool = False
     compile_mode: Literal["default", "lite", "reduce-overhead", "max-autotune-no-cudagraphs", "max-autotune"] = Field(
         "default",
