@@ -11,6 +11,11 @@ Layer 4 of the GPTQ integration plan
 (``docs/superpowers/plans/2026-07-22-gptq-integration.md`` § Task 10).
 """
 
+# ruff: noqa: S106
+# S106 (hardcoded password) fires on the ``pad_token`` / ``eos_token`` /
+# ``unk_token`` keyword arguments used to build a throwaway test tokenizer.
+# They are vocabulary entries, not credentials.
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -494,6 +499,86 @@ def test_load_calibration_batches_rejects_non_tensor_list(tmp_path: Path):
 
     with pytest.raises(RuntimeError, match="non-tensor"):
         _load_calibration_batches(None, calib, None)
+
+
+# ---------------------------------------------------------------------------
+# _load_calibration_batches: the RAW-TEXT branch (``--calib-data``)
+# ---------------------------------------------------------------------------
+#
+# The three tests above all pass ``None`` as ``calib_data``, so the branch that
+# reads a text corpus and tokenizes it was never executed on this suite --
+# measured: lines 174-189 of ``src/llm/cli/quantize.py`` had zero hits, while
+# the whole file sat at 72.8%. That branch is not unreachable: it needs only a
+# tokenizer directory and a text file, both of which a test can build.
+
+
+def _write_word_level_tokenizer(directory: Path, vocab: dict[str, int]) -> Path:
+    """Save a minimal WordLevel tokenizer for the calibration-text tests."""
+    from tokenizers import Tokenizer, models, pre_tokenizers
+    from transformers import PreTrainedTokenizerFast
+
+    backend = Tokenizer(models.WordLevel(vocab=vocab, unk_token="<eos>"))
+    backend.pre_tokenizer = pre_tokenizers.Whitespace()
+    fast = PreTrainedTokenizerFast(tokenizer_object=backend, pad_token="<pad>", eos_token="<eos>")
+    fast.save_pretrained(str(directory))
+    return directory
+
+
+def test_load_calibration_batches_tokenizes_a_text_corpus(tmp_path: Path):
+    """``--calib-data`` reads lines and returns one ``[1, seq_len]`` tensor each.
+
+    This is the documented way to calibrate GPTQ without pre-tokenizing, and the
+    shape contract matters: the quantizer treats each entry as one sample, so a
+    ``[seq_len]`` tensor would be read as ``seq_len`` samples of one token.
+    """
+    from llm.cli.quantize import _load_calibration_batches
+
+    tok_dir = _write_word_level_tokenizer(tmp_path / "tok", {"<pad>": 0, "<eos>": 1, "hello": 2, "world": 3, "foo": 4})
+    corpus = tmp_path / "calib.txt"
+    corpus.write_text("hello world\nfoo\n")
+
+    batches = _load_calibration_batches(corpus, None, tok_dir)
+
+    assert len(batches) == 2, f"one batch per non-blank line, got {len(batches)}"
+    for batch in batches:
+        assert batch.shape[0] == 1, f"each sample must be shape [1, seq_len], got {tuple(batch.shape)}"
+    assert batches[0].shape[1] == 2, "`hello world` is two tokens"
+    assert batches[1].shape[1] == 1, "`foo` is one token"
+
+
+def test_load_calibration_batches_skips_blank_lines(tmp_path: Path):
+    """Blank and whitespace-only lines must not become zero-length samples.
+
+    A calibration file with a trailing newline is the normal case, so a
+    ``[1, 0]`` batch is easy to produce and would fail deep inside the Hessian
+    loop rather than here.
+    """
+    from llm.cli.quantize import _load_calibration_batches
+
+    tok_dir = _write_word_level_tokenizer(tmp_path / "tok", {"<pad>": 0, "<eos>": 1, "hello": 2, "foo": 3})
+    corpus = tmp_path / "calib.txt"
+    corpus.write_text("hello\n\n   \n\t\nfoo\n")
+
+    batches = _load_calibration_batches(corpus, None, tok_dir)
+
+    assert len(batches) == 2, f"blank lines must be skipped, got {len(batches)} batches"
+    assert all(batch.numel() > 0 for batch in batches), "a zero-length sample slipped through"
+
+
+def test_load_calibration_batches_text_mode_requires_a_tokenizer(tmp_path: Path):
+    """Without ``--tokenizer`` the text branch cannot tokenize, and must say so.
+
+    ``AutoTokenizer.from_pretrained(None)`` used to raise "None is not a local
+    folder and is not a valid model identifier ... on 'https://huggingface.co/
+    models'", which reads as a Hub/network failure rather than a missing flag.
+    """
+    from llm.cli.quantize import _load_calibration_batches
+
+    corpus = tmp_path / "calib.txt"
+    corpus.write_text("hello\n")
+
+    with pytest.raises(RuntimeError, match="--calib-data needs --tokenizer"):
+        _load_calibration_batches(corpus, None, None)
 
 
 def test_cli_asym_rejected_as_argument_error(runner: CliRunner, tmp_path: Path):

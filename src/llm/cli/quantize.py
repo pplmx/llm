@@ -171,6 +171,18 @@ def _load_calibration_batches(
     import torch  # local import — torch is heavy, defer to runtime
 
     if calib_data is not None:
+        # Reject the missing tokenizer HERE rather than letting
+        # ``AutoTokenizer.from_pretrained(None)`` raise. That call reports
+        # "None is not a local folder and is not a valid model identifier ...
+        # on 'https://huggingface.co/models'", which reads as a Hub/network
+        # failure and sends the user looking in the wrong place; the real
+        # problem is a flag they left out.
+        if tokenizer is None:
+            raise RuntimeError(
+                "--calib-data needs --tokenizer: a raw text corpus has to be tokenized before "
+                "it can calibrate. Pass the tokenizer directory, or use --calib-data-tokens "
+                "with a pre-tokenized .pt file instead."
+            )
         typer.echo(f"Loading tokenizer from {tokenizer}...")
         from transformers import AutoTokenizer
 
