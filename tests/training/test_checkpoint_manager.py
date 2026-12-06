@@ -914,8 +914,13 @@ def test_the_mapped_kwargs_cover_the_decoder_constructor():
     """A new DecoderModel argument must not be silently unmapped again.
 
     The exceptions are runtime parameters (device / dtype), a training strategy
-    (gradient_checkpointing) and caller conventions the model receives per
-    forward (is_causal / padding_idx) — none of which is model state.
+    (gradient_checkpointing) and per-forward conventions (is_causal).
+
+    ``padding_idx`` used to sit in that last group too, which was wrong: it
+    changes stored PARAMETERS. ``nn.Embedding(padding_idx=k)`` zeroes row k and
+    pins its gradient at zero, so two models that differ only in it have
+    different ``token_embeddings.weight`` — measured. It is model state, and it
+    now has a ``ModelConfig`` field.
     """
     import inspect
 
@@ -923,9 +928,43 @@ def test_the_mapped_kwargs_cover_the_decoder_constructor():
     from llm.models.decoder import DecoderModel
     from llm.runtime.model_factory import decoder_kwargs_from_config
 
-    not_state = {"device", "dtype", "gradient_checkpointing", "is_causal", "padding_idx"}
+    not_state = {"device", "dtype", "gradient_checkpointing", "is_causal"}
     constructor = set(inspect.signature(DecoderModel.__init__).parameters) - {"self"}
     mapped = set(decoder_kwargs_from_config(ModelConfig(vocab_size=8, hidden_size=8, num_layers=1, num_heads=1)))
 
     unmapped = constructor - mapped - not_state
     assert not unmapped, f"DecoderModel arguments with no ModelConfig field: {sorted(unmapped)}"
+
+
+def test_padding_idx_is_recorded_as_model_state_and_survives_the_sidecar():
+    """The parameter that pins an embedding row must survive a checkpoint.
+
+    It is not a per-forward convention: measured on two models built with the
+    same seed, ``padding_idx=0`` vs ``None`` differ in
+    ``embedding_layer.token_embeddings.weight``. A checkpoint that cannot record
+    it reloads a model which resumes training the padding row, while every shape
+    still matches and nothing reports a difference.
+    """
+    import torch
+
+    from llm.models.config import ModelConfig
+    from llm.models.decoder import DecoderModel
+    from llm.runtime.model_factory import decoder_kwargs_from_config
+
+    config = ModelConfig(vocab_size=32, hidden_size=16, num_layers=1, num_heads=2, padding_idx=0)
+    assert decoder_kwargs_from_config(config)["padding_idx"] == 0
+
+    # It is model state, so it has to change a stored tensor -- that is the whole
+    # reason it cannot be treated as a convention.
+    torch.manual_seed(0)
+    pinned = DecoderModel(vocab_size=32, hidden_size=16, num_layers=1, num_heads=2, padding_idx=0)
+    torch.manual_seed(0)
+    plain = DecoderModel(vocab_size=32, hidden_size=16, num_layers=1, num_heads=2)
+    key = "embedding_layer.token_embeddings.weight"
+    assert not torch.equal(pinned.state_dict()[key], plain.state_dict()[key]), (
+        "padding_idx stopped affecting the embedding, so this test no longer proves it is model state"
+    )
+
+    # ... and it has to survive the sidecar, which is what the checkpoint stores.
+    restored = ModelConfig.model_validate(config.model_dump())
+    assert restored.padding_idx == 0

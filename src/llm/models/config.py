@@ -127,6 +127,24 @@ class ModelConfig(BaseModel):
         description="Epsilon for the normalization layers (LayerNorm / RMSNorm).",
     )
 
+    # ``padding_idx`` changes stored PARAMETERS, not just per-forward behaviour:
+    # ``nn.Embedding(padding_idx=k)`` zeroes row k and holds its gradient at zero
+    # forever. Measured on two otherwise-identical models, the state dicts differ
+    # in ``embedding_layer.token_embeddings.weight``. Without a field here a
+    # checkpoint could not record it, so a reloaded model would train that row
+    # again over the same weights — and the difference is invisible, since every
+    # shape matches. ``is_causal`` is the contrast: it changes the attention mask
+    # only, leaves every tensor identical, and is therefore a per-forward
+    # convention rather than model state.
+    padding_idx: int | None = Field(
+        None,
+        ge=0,
+        description=(
+            "Vocabulary index whose embedding row is forced to zero and never trained "
+            "(the padding token); None means no row is pinned."
+        ),
+    )
+
     @model_validator(mode="after")
     def check_consistency(self) -> ModelConfig:
         if self.intermediate_size is None:

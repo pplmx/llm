@@ -161,6 +161,11 @@ _CONFIG_COMPAT_FIELDS: tuple[str, ...] = (
     "attn_sparse",
     "window_size",
     "norm_eps",
+    # The pinned embedding row. Not a shape (every tensor keeps its size) and not
+    # a per-forward convention either: ``nn.Embedding(padding_idx=k)`` zeroes
+    # row k and holds its gradient at zero, so resuming with a different value
+    # trains a row the checkpoint's weights had frozen.
+    "padding_idx",
 )
 
 
@@ -209,6 +214,7 @@ _LEGACY_VALUE_FOR_ABSENT_FIELD: dict[str, Any] = {
     "attn_sparse": None,
     "window_size": None,
     "norm_eps": 1e-5,
+    "padding_idx": None,
 }
 
 
