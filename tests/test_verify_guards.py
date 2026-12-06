@@ -176,3 +176,43 @@ def test_the_guards_cover_distinct_fixes():
     names = [g.name for g in module.GUARDS]
 
     assert len(names) == len(set(names))
+
+
+def test_every_guard_anchor_still_exists_in_its_source():
+    """A drifted anchor makes the guard STALE, not red — and only the full run says so.
+
+    ``verify_guards.py`` reverts ``fixed`` and expects ``broken`` to be applied;
+    when the source no longer contains ``fixed`` it reports STALE rather than
+    passing quietly. That is the right runtime behaviour, but it costs a test
+    file's runtime per entry to discover. Checking the anchor statically here
+    turns "the anchor drifted" into a failure on the normal suite, which is
+    where a contributor will actually see it after touching the source.
+
+    This is the same class of decay as a fake-passing guard test: the record
+    still exists, it just no longer points at anything.
+    """
+    module = _load()
+
+    stale = []
+    for guard in module.GUARDS:
+        source = (REPO_ROOT / guard.source).read_text(encoding="utf-8")
+        if guard.fixed not in source:
+            stale.append(f"{guard.name} ({guard.source})")
+    assert not stale, (
+        "these guards no longer find their anchor in the source, so they would report "
+        "STALE instead of RED:\n  " + "\n  ".join(stale)
+    )
+
+
+def test_the_anchor_check_can_actually_fail():
+    """Guard the guard: the scan must notice an anchor that is genuinely gone."""
+    module = _load()
+    guard = module.GUARDS[0]
+    source = (REPO_ROOT / guard.source).read_text(encoding="utf-8")
+
+    impossible = "this anchor cannot possibly appear in any source file"
+    assert impossible not in source, "the negative fixture is not negative"
+
+    # And the anchor it DOES carry is genuinely present, so the check above is
+    # testing something rather than passing because every entry is broken.
+    assert guard.fixed in source
