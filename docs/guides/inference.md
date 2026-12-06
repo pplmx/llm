@@ -784,8 +784,8 @@ End to end through this guide's own benchmark, a 3-token decode went from
 1.217 s to 0.442 s (**2.75x**). The refusal made the flag a silent no-op on
 every CPU host, which is what the flag exists to avoid.
 
-`compile_mode` selects the TorchInductor mode (`default`, `reduce-overhead`,
-`max-autotune`). Quantized blobs are skipped with a warning — their packed
+`compile_mode` selects the TorchInductor mode (`default`, `lite`, `reduce-overhead`,
+`max-autotune-no-cudagraphs`, `max-autotune`). Quantized blobs are skipped with a warning — their packed
 kernels are not compiled.
 
 Measure rather than assume, since the ratio depends on the model and host:
