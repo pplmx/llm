@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import math
 
+import pytest
 import torch
 from torch.utils.data import DataLoader, DistributedSampler, TensorDataset
 
@@ -261,3 +262,41 @@ def test_build_model_stays_deterministic_and_teacher_differs():
     assert not all(
         torch.equal(x, y) for x, y in zip(student_a.state_dict().values(), teacher_a.state_dict().values(), strict=True)
     ), "teacher must start from different weights than the student"
+
+
+# --- _shifted: the factorization shared with the LM/GRPO/multimodal tasks ---
+#
+# The fourth copy of the canonical shift, and the only one whose guard had no
+# test. Getting it wrong is invisible in the loss value: an un-shifted pair
+# still produces a finite number, just one that lets the model copy its input
+# instead of predicting the next token.
+
+
+def test_shifted_moves_the_label_up_one_position():
+    """``logits[t]`` is paired with ``labels[t+1]``, one position shorter."""
+    import torch
+
+    from llm.training.tasks.distill_task import DistillationTask
+
+    task = DistillationTask.__new__(DistillationTask)
+    logits = torch.randn(1, 4, 6)
+    labels = torch.tensor([[0, 1, 2, 3]])
+
+    shift_logits, shift_labels = task._shifted(logits, labels)
+
+    assert shift_logits.shape == (1, 3, 6), f"logits must lose one position, got {tuple(shift_logits.shape)}"
+    assert shift_labels.shape == (1, 3), f"labels must lose one position, got {tuple(shift_labels.shape)}"
+    assert shift_labels.tolist() == [[1, 2, 3]], "labels must be the ORIGINAL labels shifted, not the originals"
+    assert torch.equal(shift_logits, logits[..., :-1, :]), "logits must drop the LAST position"
+
+
+def test_shifted_refuses_a_single_token_sequence():
+    """A length-1 sequence has no next token, so a loss would be fabricated."""
+    import torch
+
+    from llm.training.tasks.distill_task import DistillationTask
+
+    task = DistillationTask.__new__(DistillationTask)
+
+    with pytest.raises(ValueError, match="sequence length must be > 1"):
+        task._shifted(torch.randn(1, 1, 6), torch.tensor([[0]]))
