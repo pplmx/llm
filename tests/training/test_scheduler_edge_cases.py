@@ -136,3 +136,38 @@ def test_warmup_is_skipped_when_zero():
     trajectory = _trajectory(config, 4)
 
     assert abs(trajectory[0] - 0.01) < 1e-9, f"without warmup epoch 0 must train at the base rate, got {trajectory[0]}"
+
+
+def test_lm_task_builds_a_plateau_scheduler():
+    """``scheduler_type='plateau'`` must return ``ReduceLROnPlateau``, not None.
+
+    ``ReduceLROnPlateau`` is not an ``LRScheduler``: it cannot compose with the
+    ``LinearLR`` warmup (``SequentialLR`` rejects it), so it is built and returned
+    bare, and the engine has to call its metric-based ``step(val_loss)`` itself.
+    A config naming plateau while ``build_scheduler`` returned None trains at a
+    constant LR with nothing in the logs to say so.
+    """
+    config = Config(
+        training=TrainingConfig(
+            epochs=6,
+            warmup_epochs=2,
+            scheduler_type="plateau",
+            lr=1e-3,
+            run_validation=True,
+        ),
+        model=ModelConfig(hidden_size=16, num_layers=1),
+    )
+    task = LanguageModelingTask.__new__(LanguageModelingTask)
+    task.config = config
+    optimizer = optim.Adam(Linear(16, 1).parameters(), lr=1e-3)
+
+    scheduler = task.build_scheduler(optimizer)
+
+    assert isinstance(scheduler, optim.lr_scheduler.ReduceLROnPlateau), (
+        f"expected ReduceLROnPlateau, got {type(scheduler).__name__}"
+    )
+    # And it really reduces on a stalled metric.
+    before = optimizer.param_groups[0]["lr"]
+    for _ in range(10):
+        scheduler.step(1.0)
+    assert optimizer.param_groups[0]["lr"] < before, "the plateau scheduler never reduced the LR"
