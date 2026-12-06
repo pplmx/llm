@@ -79,3 +79,32 @@ def test_the_documented_env_vars_actually_set_their_field(monkeypatch, env, attr
         monkeypatch.setenv(name, value)
 
     assert getattr(ServingConfig(), attribute) == expected
+
+
+@pytest.mark.parametrize("mode", ["default", "lite", "reduce-overhead", "max-autotune-no-cudagraphs", "max-autotune"])
+def test_every_documented_compile_mode_round_trips_through_the_env(monkeypatch, mode):
+    """Every mode the docs list must be settable through ``LLM_SERVING_COMPILE_MODE``.
+
+    The field became a Literal over the five names torch accepts, and the two
+    guides now list all five, but this file's round-trip check still exercised
+    only ``reduce-overhead`` -- so ``lite`` and ``max-autotune-no-cudagraphs``,
+    the two values the docs gained in this change, were never shown to work
+    through the environment they are documented for.
+    """
+    from llm.serving.config import ServingConfig
+
+    monkeypatch.setenv("LLM_SERVING_COMPILE_MODE", mode)
+
+    assert ServingConfig().compile_mode == mode
+
+
+def test_an_undocumented_compile_mode_is_refused_by_the_env(monkeypatch):
+    """A typo'd env value must fail at config load, not at torch.compile."""
+    import pydantic
+
+    from llm.serving.config import ServingConfig
+
+    monkeypatch.setenv("LLM_SERVING_COMPILE_MODE", "bogus-mode")
+
+    with pytest.raises(pydantic.ValidationError):
+        ServingConfig()
