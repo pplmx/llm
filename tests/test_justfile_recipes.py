@@ -312,3 +312,47 @@ def test_the_gate_set_covers_the_recipes_that_run_tests() -> None:
     unclassified = sorted(test_recipes - GATE_RECIPES - NOT_GATES)
 
     assert not unclassified, f"these test-* recipes are neither in GATE_RECIPES nor deliberately exempt: {unclassified}"
+
+
+def _marker_selection(recipe: str) -> str | None:
+    """The ``-m`` expression a recipe passes to pytest, or None if it passes none."""
+    body = JUSTFILE.read_text(encoding="utf-8")
+    match = re.search(rf"^{re.escape(recipe)}:\n((?:[ \t].*\n|\n)*)", body, re.MULTILINE)
+    if not match:
+        return None
+    found = re.search(r"""pytest[^\n]*\s-m\s+(?:"([^"]+)"|(\S+))""", match.group(1))
+    if not found:
+        return None
+    return found.group(1) or found.group(2)
+
+
+def test_the_documented_marker_selection_matches_the_justfile() -> None:
+    """``docs/development/test-architecture.md`` must state each gate's real selection.
+
+    The table is how a reader decides which recipe answers their question, and the
+    selections are not guessable from the names: ``-m gpu`` collects 4 tests while
+    ``just test-gpu`` runs 38, because the recipe also selects ``multi_gpu``,
+    ``need_gpu`` and ``full_cluster``. That difference cost a round of this series
+    -- the docs already said so and the table was not consulted.
+    """
+    documented = {
+        "test-quick": "quick",
+        "test-fast": "not heavy/e2e/gpu/multi_gpu/need_gpu/full_cluster",
+        "test-gpu": "gpu OR multi_gpu OR need_gpu OR full_cluster",
+        "test-heavy": "heavy",
+        "test-e2e": "e2e",
+    }
+    doc = (REPO_ROOT / "docs" / "development" / "test-architecture.md").read_text(encoding="utf-8")
+
+    for recipe, wording in documented.items():
+        assert f"`{wording}`" in doc or wording in doc, f"the doc no longer describes {recipe} as {wording!r}"
+
+    # And the recipe really uses the markers the table claims.
+    assert _marker_selection("test-quick") == "quick"
+    assert _marker_selection("test-gpu") == "gpu or multi_gpu or need_gpu or full_cluster"
+    assert _marker_selection("test-heavy") == "heavy"
+    assert _marker_selection("test-e2e") == "e2e"
+    fast = _marker_selection("test-fast")
+    assert fast is not None, "test-fast no longer passes a -m expression"
+    assert "not heavy" in fast, fast
+    assert "not e2e" in fast, fast
