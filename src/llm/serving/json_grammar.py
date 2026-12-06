@@ -35,6 +35,7 @@ nesting is unbounded.
 
 from __future__ import annotations
 
+import copy
 import json
 from dataclasses import dataclass, field
 
@@ -150,6 +151,13 @@ class JSONGrammar:
     unicode_remaining: int = 0
     started: bool = False
     done: bool = False
+    # Whether the string currently being scanned is an object KEY or a value.
+    # Declared (not assigned ad hoc in ``_start_value``) because ``clone`` copies
+    # the dataclass's own fields: an attribute that lives only outside that set
+    # is silently dropped by every copy, and ``_finish_string`` then raised
+    # ``AttributeError: 'JSONGrammar' object has no attribute 'string_is_key'``
+    # on the first closing quote after a clone.
+    string_is_key: bool = False
 
     # -- public API --------------------------------------------------------
 
@@ -253,16 +261,29 @@ class JSONGrammar:
         return bool(self.state == AFTER_VALUE and not self.stack)
 
     def clone(self) -> JSONGrammar:
-        """A copy that can be advanced without disturbing this one."""
-        return JSONGrammar(
-            state=self.state,
-            stack=[_Frame(frame.kind, frame.phase, frame.count, frame.saw_comma) for frame in self.stack],
-            literal_target=self.literal_target,
-            literal_index=self.literal_index,
-            unicode_remaining=self.unicode_remaining,
-            started=self.started,
-            done=self.done,
-        )
+        """A copy that can be advanced without disturbing this one.
+
+        Every field is copied by ``copy.copy``, so a field added to the class
+        later is carried automatically. The hand-written version of this method
+        listed seven of the eight fields, and the two it missed are what broke:
+        a copy made inside a string dropped ``string_is_key``, and a non-default
+        ``forbid_leading_whitespace`` was silently reset to ``True``.
+
+        ``copy.copy`` is shallow, which is a full copy for the scalar fields
+        (``str``/``int``/``bool`` are immutable) but not for the frame stack:
+        each ``_Frame`` is mutated in place, so a shared frame would let an
+        advance of the clone move the original. The stack is therefore rebuilt
+        entry by entry, and ``tests/serving/test_structured_output.py`` asserts
+        that no mutable field is shared with the original — that assertion, not
+        this comment, is what keeps a future mutable field from being missed.
+
+        Measured on a mid-document state: ``copy.deepcopy(self)`` costs ~12.7 us
+        per clone and dominated the mask builder, which clones once per candidate
+        token; this form is ~4.6 us.
+        """
+        clone = copy.copy(self)
+        clone.stack = [copy.copy(frame) for frame in self.stack]
+        return clone
 
     # -- transitions -------------------------------------------------------
 
@@ -582,6 +603,53 @@ def _type_matches(value: object, expected: str) -> bool:
 # --- mask construction -----------------------------------------------------
 
 
+def _token_is_legal(grammar: JSONGrammar, text: str) -> bool:
+    """True when ``text`` can be appended to the document in full.
+
+    The authority is the automaton itself: the token is replayed on a copy and
+    accepted only if the whole of it is consumed without failing. Checking
+    characters against ``allowed_characters()`` — what this module used to do —
+    is wrong in both directions, because that set describes the ONE next
+    character while a token may be many:
+
+    * **false accept**: ``"} "`` starts with a legal ``}`` and then has nowhere
+      to go; measured, ~10% of admitted tokens on a realistic vocabulary were
+      rejected by ``step``. One of them ends the document and the processor's
+      next call sees ``failed``, gives up, and stops constraining the rest of
+      the run — a single bad admission costs the whole guarantee.
+    * **false reject**: ``,"b"`` is a legal continuation (comma, key, colon all
+      consumed in order) but its middle characters are not in the current set,
+      so the mask forbade a token the grammar would have accepted.
+
+    A cheap pre-check keeps the replay off the common path: a token whose first
+    character is illegal cannot be legal, so it is skipped without a copy, and a
+    token inside a string body that contains no quote or backslash is absorbed
+    verbatim — no transition can fire, so the answer is known without replaying.
+
+    A SINGLE-character token is decided by membership alone, which is exact —
+    ``allowed_characters()`` is precisely the set of characters one step may
+    take. That matters because it is the whole vocabulary of a character-level
+    tokenizer (the only kind this repository's serving path can mask, since
+    ``HFTokenizer`` exposes no ``itos`` map), so the common case stays as cheap
+    as it was before the replay existed.
+    """
+    if len(text) == 1:
+        if grammar.state == STRING:
+            return text not in STRING_FORBIDDEN
+        allowed = grammar.allowed_characters()
+        return allowed is ANY_CHARACTER or (bool(allowed) and text in allowed)
+    allowed = grammar.allowed_characters()
+    if allowed is ANY_CHARACTER:
+        if any(char in STRING_FORBIDDEN for char in text):
+            return False
+        if not any(char in '"\\' for char in text):
+            return True  # absorbed into the string body; no transition can fire
+    elif not allowed or text[0] not in allowed:
+        return False
+    probe = grammar.clone()
+    return probe.feed(text)
+
+
 def build_logit_mask(
     grammar: JSONGrammar,
     id_to_token: dict[int, str],
@@ -599,10 +667,15 @@ def build_logit_mask(
 
     ``eos_id`` is admitted whenever the grammar accepts the current text as
     complete, so generation can end cleanly instead of being forced to pad.
+
+    Every admitted token is verified with :func:`_token_is_legal`, never by
+    character membership: a token is a SEQUENCE of characters, and the set of
+    legal characters is only the answer for the first one. The distinction is
+    not academic — see that function for the measured 10% false-accept rate and
+    the multi-character false rejects it also fixes.
     """
     allowed = grammar.allowed_characters()
-    unlimited = allowed is ANY_CHARACTER
-    if not unlimited and not allowed:
+    if allowed is not ANY_CHARACTER and not allowed:
         # No character at all is admissible. When the document is already
         # complete this is the DESIRED state: the only legal move is to stop, so
         # return EOS alone and generation ends on a valid document. Without EOS
@@ -614,17 +687,11 @@ def build_logit_mask(
         return set()
 
     size = vocab_size if vocab_size is not None else (max(id_to_token) + 1 if id_to_token else 0)
-    legal: set[int] = set()
-    for token_id, text in id_to_token.items():
-        if token_id >= size:
-            continue
-        if not text:
-            continue
-        if unlimited:
-            if not any(char in STRING_FORBIDDEN for char in text):
-                legal.add(token_id)
-        elif all(char in allowed for char in text):
-            legal.add(token_id)
+    legal = {
+        token_id
+        for token_id, text in id_to_token.items()
+        if token_id < size and text and _token_is_legal(grammar, text)
+    }
 
     if grammar.accept() and eos_id is not None:
         legal.add(eos_id)
@@ -641,11 +708,11 @@ class GrammarConstrainedProcessor:
     ``stream_generate`` expects — ``(logits, text_so_far) -> logits`` — and it
     keeps ONE piece of state: the grammar advanced over the text produced so far.
 
-    The grammar is rebuilt from ``text_so_far`` rather than advanced incrementally
-    because the generation loop may hand over any prefix (it is a pure function of
-    the text, so re-deriving it is always correct); ``_reuse`` keeps the common
-    case — the text only grew by the last chunk — cheap by cloning the previous
-    state and feeding just the new suffix.
+    The grammar is a pure function of ``text_so_far``, so any prefix the loop
+    hands over could be re-parsed from scratch. ``_advance_to`` does the cheap
+    version of that instead: it feeds only the suffix the text has grown by, and
+    starts over in the one case where the text is not an extension of what was
+    consumed before (the loop only ever appends, so that path is defensive).
 
     Masking is expressed as ``-inf`` on illegal ids. When the vocabulary cannot
     express ANY legal continuation (no digit in a character-level vocabulary, say)

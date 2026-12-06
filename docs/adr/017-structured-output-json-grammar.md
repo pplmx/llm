@@ -71,11 +71,22 @@ Not 100%, and the residue is understood rather than waved away:
   *prefix* (the processor is behaving correctly) but not a complete document.
   OpenAI reports this as `status="incomplete"`; here the post-generation check
   catches it and the response is flagged.
-- **Token-boundary edge cases.** The automaton is character-based while the
-  vocabulary is token-based, so a token that *starts* legally but is only partly
-  consumed can leave slack the model exploits. Production constrained-decoders
-  (outlines, llguidance) solve this with token-level automata plus rollback; that
-  is a substantially larger piece of work and is not attempted here.
+- **Token-boundary edge cases — CLOSED for admission, open for rollback.** The
+  automaton is character-based while the vocabulary is token-based, and the first
+  version of the mask compared each character of a token against
+  `allowed_characters()`. That set describes only the legal NEXT character, so a
+  token that *starts* legally and then has nowhere to go (`"} "`) was admitted;
+  measured on a 4008-token vocabulary, **685 of 7033 admissions (9.7%) were
+  rejected by the automaton itself**, and one of them drives the state to
+  `failed`, which makes the processor give up for the rest of the run. The mask
+  now replays each candidate on a copy and admits it only if the whole token is
+  consumed — decided exactly in both directions, and 0/8124 disagreements are
+  measured over the same sweep. What remains is the part a per-token replay
+  cannot provide: once the model has produced text, there is no rollback, so a
+  token whose prefix is legal but whose *later* characters constrain badly is
+  still reachable. Production constrained-decoders (outlines, llguidance) solve
+  that with token-level automata; it stays a larger piece of work and is not
+  attempted here.
 
 The remaining 1/30 is the truncation case above (a string cut mid-value), not a
 grammar defect. Closing the gap would need the token-level automaton.

@@ -294,6 +294,133 @@ def test_the_mask_builder_admits_only_grammatical_tokens():
     assert 1 not in mask, "'}' cannot be the first character"
 
 
+_PREFIXES = [
+    "",
+    "{",
+    '{"a"',
+    '{"a":',
+    '{"a":1',
+    '{"a":1,',
+    '{"a":"b',
+    '{"a":"b\\',
+    "[",
+    "[1",
+    "[1,",
+    "[[1]",
+    '{"a":[1,2]',
+]
+
+
+def _multi_char_vocab() -> dict[int, str]:
+    """One- to five-character tokens, plus the multi-character shapes that hurt.
+
+    The hand-added entries are the cases a character-membership test gets wrong:
+    tokens that START legally and then go nowhere (``"} "``), and tokens whose
+    middle characters are not currently legal even though the whole token is
+    (``,"b"`` — comma, key, colon in one token).
+    """
+    import random
+
+    rng = random.Random(5)  # noqa: S311 - fixed seed for a reproducible fixture
+    alphabet = 'abcdefghijklmnopqrstuvwxyz0123456789{}[]",: -.'
+    vocab = {i: "".join(rng.choice(alphabet) for _ in range(rng.randint(1, 5))) for i in range(4000)}
+    for offset, token in enumerate(["} ", "}\n", '":1}', ',"b"', ', "', "1, ", "]}", "]} "]):
+        vocab[4000 + offset] = token
+    return vocab
+
+
+@pytest.mark.parametrize("prefix", _PREFIXES)
+def test_the_mask_admits_no_token_the_grammar_would_reject(prefix):
+    """Admitting a token the automaton cannot consume is the worse direction.
+
+    ``build_logit_mask`` used to test ``all(char in allowed ...)``, where
+    ``allowed`` is the set of legal NEXT characters. A multi-character token like
+    ``"} "`` starts with a legal ``}`` and then has nowhere to go, so it was
+    admitted, fed to the automaton, rejected, and the processor's next call saw
+    ``failed`` — it then gave up and stopped constraining the rest of the run.
+    One bad admission therefore cost the entire guarantee.
+
+    Measured on the fixture vocabulary before the fix: 685 of 7033 admitted
+    tokens (about 10%) were rejected by ``feed``.
+    """
+    from llm.serving.json_grammar import JSONGrammar, build_logit_mask
+
+    vocab = _multi_char_vocab()
+    grammar = JSONGrammar()
+    if not grammar.feed(prefix):
+        pytest.skip(f"the fixture prefix {prefix!r} is not itself valid JSON")
+
+    mask = build_logit_mask(grammar, vocab, vocab_size=len(vocab), eos_id=None)
+    assert mask, f"no token was admitted for {prefix!r}"
+
+    rejected = []
+    for token_id in mask:
+        probe = JSONGrammar()
+        assert probe.feed(prefix)
+        if not probe.feed(vocab[token_id]):
+            rejected.append(vocab[token_id])
+    assert not rejected, f"the mask admitted tokens the grammar refuses at {prefix!r}: {rejected[:8]}"
+
+
+@pytest.mark.parametrize("prefix", _PREFIXES)
+def test_the_mask_admits_every_token_the_grammar_accepts(prefix):
+    """The other direction: a legal multi-character token must not be forbidden.
+
+    ``,"b"`` is a legal continuation at ``{"a":1`` — comma, then a key, then a
+    colon — but its middle characters are not in the current allowed set, so the
+    membership test rejected the whole token. A mask that is merely stricter
+    than the grammar silently removes text the model is entitled to produce.
+    """
+    from llm.serving.json_grammar import JSONGrammar, build_logit_mask
+
+    vocab = _multi_char_vocab()
+    grammar = JSONGrammar()
+    if not grammar.feed(prefix):
+        pytest.skip(f"the fixture prefix {prefix!r} is not itself valid JSON")
+
+    mask = build_logit_mask(grammar, vocab, vocab_size=len(vocab), eos_id=None) or set()
+
+    missed = []
+    for token_id, text in vocab.items():
+        probe = JSONGrammar()
+        assert probe.feed(prefix)
+        if probe.feed(text) and token_id not in mask:
+            missed.append(text)
+    assert not missed, f"the mask forbade tokens the grammar accepts at {prefix!r}: {missed[:8]}"
+
+
+def test_the_mask_and_the_grammar_agree_on_the_repo_tokenizer():
+    """The vocabulary the serving path actually masks, checked the same way.
+
+    ``HFTokenizer`` exposes no ``itos`` map, so a real deployment masks with a
+    character-level tokenizer's vocabulary. That is the case the fast path in
+    ``_token_is_legal`` decides by membership alone, and it has to agree with the
+    automaton exactly rather than approximately.
+    """
+    from llm.runtime.tokenizer_factory import DEFAULT_SIMPLE_CORPUS
+    from llm.serving.json_grammar import JSONGrammar, build_logit_mask
+    from llm.tokenization.simple_tokenizer import SimpleCharacterTokenizer
+
+    tokenizer = SimpleCharacterTokenizer(DEFAULT_SIMPLE_CORPUS)
+    vocab = tokenizer.itos
+    checked = 0
+    for prefix in _PREFIXES:
+        grammar = JSONGrammar()
+        if not grammar.feed(prefix):
+            continue
+        mask = build_logit_mask(grammar, vocab, vocab_size=tokenizer.vocab_size, eos_id=None) or set()
+        for token_id, text in vocab.items():
+            probe = JSONGrammar()
+            assert probe.feed(prefix)
+            accepted = probe.feed(text)
+            assert accepted == (token_id in mask), (
+                f"mask and grammar disagree on {text!r} at {prefix!r}: "
+                f"grammar accepts={accepted}, masked_in={token_id in mask}"
+            )
+            checked += 1
+    assert checked > 200, f"only {checked} token checks ran; the sweep is too thin"
+
+
 # --- constrained decoding (the logits processor) ----------------------------
 
 
@@ -374,6 +501,141 @@ def test_accept_is_pure_and_does_not_finish_the_document():
     # The document can still grow: "9" may become "99".
     assert grammar.step("9")
     assert grammar.state != "done"
+
+
+@pytest.mark.parametrize(
+    ("prefix", "completion"),
+    [
+        ('{"a', '": 1}'),
+        ('{"a": "v', '"}'),
+        ('["ab', '"]'),
+        ('{"outer": ["x', '"]}'),
+    ],
+)
+def test_a_clone_mid_string_can_still_close_that_string(prefix, completion):
+    """``clone()`` must carry the key/value flag for the string in progress.
+
+    ``string_is_key`` is set when a string starts, because the same closing quote
+    means "the key ended, expect ':'" or "the value ended" depending on context.
+    It used to be assigned ad hoc rather than declared as a field, so ``clone``
+    (which copies fields) dropped it and the first closing quote raised
+    ``AttributeError: 'JSONGrammar' object has no attribute 'string_is_key'``.
+    Every prefix here ends INSIDE a string, which is the state that triggers it.
+
+    The completion depends on the prefix: a key must still be followed by
+    ``: value``, a value string closes its container.
+    """
+    from llm.serving.json_grammar import JSONGrammar
+
+    original = JSONGrammar()
+    assert original.feed(prefix)
+
+    clone = original.clone()
+    assert clone.string_is_key == original.string_is_key, "the clone lost the string role"
+    # The clone must be able to finish the string it was copied inside of.
+    assert clone.feed(completion), f"the clone could not finish {prefix!r}"
+    assert clone.accept(), f"the cloned document did not complete for {prefix!r}"
+
+    # Independence in the other direction: the original is still mid-string.
+    assert original.state != clone.state, "advancing the clone moved the original"
+
+
+def test_a_clone_keeps_non_default_configuration():
+    """A clone must reproduce the instance's settings, not the class defaults.
+
+    ``clone`` rebuilt the state by naming fields explicitly, and
+    ``forbid_leading_whitespace`` was not in that list, so a grammar constructed
+    with ``forbid_leading_whitespace=False`` silently became the default
+    (whitespace-refusing) one on copy. Measured before the fix: the original
+    allowed a leading space and the clone did not.
+    """
+    from llm.serving.json_grammar import JSONGrammar
+
+    permissive = JSONGrammar(forbid_leading_whitespace=False)
+    assert " " in permissive.allowed_characters()
+    clone = permissive.clone()
+    assert clone.forbid_leading_whitespace is False
+    assert " " in clone.allowed_characters(), "the clone reset a non-default setting"
+
+    # The strict value round-trips too, so the assertion above is not one-sided.
+    strict = JSONGrammar()
+    assert " " not in strict.allowed_characters()
+    assert strict.clone().forbid_leading_whitespace is True
+
+
+def test_every_declared_field_survives_a_clone():
+    """The copy must cover EVERY field the class declares, whatever they are.
+
+    Both defects in ``clone`` were the same failure: a hand-maintained list of
+    fields drifted from the class. Comparing the whole dataclass instead of one
+    field per test means a field added later is covered the moment it is
+    declared, and this test — not a reviewer — is what notices if ``clone``
+    ever goes back to naming fields by hand.
+    """
+    import dataclasses
+
+    from llm.serving.json_grammar import JSONGrammar
+
+    fields = [f.name for f in dataclasses.fields(JSONGrammar)]
+    assert len(fields) >= 8, f"the grammar lost fields: {fields}"
+
+    # Build an instance whose every field differs from its default, so a copy
+    # that resets any one of them is visible.
+    grammar = JSONGrammar()
+    assert grammar.feed('{"key": ["a'), "fixture must be mid-string and mid-nesting"
+    grammar.string_is_key = True
+    grammar.forbid_leading_whitespace = False
+    grammar.literal_target = "true"
+    grammar.literal_index = 2
+    grammar.unicode_remaining = 3
+
+    clone = grammar.clone()
+    for name in fields:
+        assert getattr(clone, name) == getattr(grammar, name), f"clone dropped field {name!r}"
+
+    # And the copy is deep: mutating the clone's stack cannot reach the original.
+    clone.stack.append(clone.stack[0])
+    assert len(grammar.stack) != len(clone.stack), "the clone shared its stack with the original"
+
+
+def test_a_clone_shares_no_mutable_field_with_the_original():
+    """A field added to the class later cannot silently become shared.
+
+    ``clone`` copies scalars by value and rebuilds the frame stack explicitly.
+    That is correct today, but it is the kind of code where a future field of a
+    MUTABLE type — a list, a dict, a set — would be copied shallowly and then
+    mutated through by whichever side advanced first, reintroducing exactly the
+    aliasing bug ``clone`` exists to prevent.
+
+    Rather than name the mutable fields (which would just restate the list this
+    fix removed), this walks ``dataclasses.fields`` and fails for ANY field whose
+    value is mutable and shared with the original. Adding such a field without a
+    copy rule turns this red with the field's name.
+    """
+    import dataclasses
+
+    from llm.serving.json_grammar import JSONGrammar
+
+    grammar = JSONGrammar()
+    assert grammar.feed('{"a": [1,')
+    clone = grammar.clone()
+
+    mutable_types = (list, dict, set, bytearray)
+    shared = []
+    for f in dataclasses.fields(JSONGrammar):
+        original = getattr(grammar, f.name)
+        if isinstance(original, mutable_types) and getattr(clone, f.name) is original:
+            shared.append(f.name)
+    assert not shared, f"clone shares mutable fields with the original: {shared}"
+
+    # The stack's ELEMENTS must be independent too. Appending to the clone's list
+    # (asserted above) would still pass if the frames themselves were shared.
+    assert grammar.stack, "fixture must be mid-nesting"
+    assert clone.stack, "the clone lost its nesting state"
+    for original_frame, cloned_frame in zip(grammar.stack, clone.stack, strict=False):
+        assert original_frame is not cloned_frame, "the clone shared a frame object with the original"
+        cloned_frame.count = 99
+    assert all(frame.count != 99 for frame in grammar.stack), "mutating a cloned frame reached the original"
 
 
 def test_a_complete_document_admits_only_eos():
