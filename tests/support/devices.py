@@ -184,5 +184,33 @@ def select_gpus_by_free_vram(
 
 
 DEFAULT_DEVICE = _default_device()
-ALL_GPU_DEVICES: list[str] = cuda_device_strings()
+
+
+def _collectable_gpu_devices() -> list[str]:
+    """Every VISIBLE CUDA device, regardless of how much VRAM is free right now.
+
+    This exists for ``parametrize``, which must produce the SAME list in every
+    process. Deriving the parameter list from free VRAM makes collection depend
+    on a value that changes while the suite runs — under ``pytest-xdist`` each
+    worker imports this module at a slightly different moment, reads a different
+    free-memory snapshot, and collects a different set of ``[cuda:N]`` ids. xdist
+    treats that as an error ("Different tests were collected between gw0 and
+    gw1") and the whole run aborts before executing anything: measured with
+    ``-n 4`` on this host, where the concurrent CUDA context creation of eight
+    workers left some of them seeing 0 free GPUs and others 8.
+
+    Whether a specific device has enough memory is a RUNTIME question, answered
+    when the test actually runs (see ``tests/conftest.py``'s VRAM guard), not a
+    collection-time one.
+    """
+    try:
+        if not torch.cuda.is_available():
+            return []
+        return [f"cuda:{index}" for index in range(torch.cuda.device_count())]
+    except RuntimeError, torch.AcceleratorError:
+        # A device that cannot even be queried is not collectable.
+        return []
+
+
+ALL_GPU_DEVICES: list[str] = _collectable_gpu_devices()
 ALL_DEVICES: list[str] = ALL_GPU_DEVICES or ["cpu"]

@@ -271,3 +271,50 @@ def model_and_tokenizer(device):
         device=device,
     )
     return model, tokenizer
+
+
+# --- runtime VRAM guard for device-parametrised tests -----------------------
+#
+# ``ALL_DEVICES`` (tests/support/devices.py) deliberately lists every VISIBLE
+# CUDA device rather than only the ones with free VRAM, because a parameter list
+# derived from free memory differs between xdist workers and aborts collection
+# with "Different tests were collected between gw0 and gw1". The trade-off is
+# that a test parametrised on a device which has since run dry would now OOM
+# instead of being filtered out at collection time. This hook closes that gap at
+# the moment the test runs: the parameter is inspected, the device's free VRAM
+# is read fresh, and a starving device produces a SKIP rather than a crashed
+# worker.
+#
+# Only GPU parameters are affected; a ``cpu`` parameter always runs.
+
+
+def _free_vram_bytes(device_string: str) -> int | None:
+    """Free bytes on ``cuda:N``, or ``None`` when it cannot be queried."""
+    try:
+        index = int(device_string.split(":", 1)[1])
+        free, _ = torch.cuda.mem_get_info(index)
+        return free
+    except ValueError, IndexError, RuntimeError, torch.AcceleratorError:
+        return None
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_setup(item):
+    """Skip a GPU-parametrised test when its device is out of memory."""
+    from tests.support.devices import MIN_FREE_VRAM_BYTES
+
+    for name in ("device", "devices"):
+        value = getattr(item, "callspec", None)
+        if value is None or name not in value.params:
+            continue
+        params = value.params[name]
+        candidates = params if isinstance(params, (list, tuple)) else [params]
+        for candidate in candidates:
+            text = str(candidate)
+            if not text.startswith("cuda"):
+                continue
+            free = _free_vram_bytes(text)
+            if free is not None and free < MIN_FREE_VRAM_BYTES:
+                pytest.skip(
+                    f"{text} has only {free // 1024**2} MiB free, below the {MIN_FREE_VRAM_BYTES // 1024**2} MiB floor"
+                )
