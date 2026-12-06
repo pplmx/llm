@@ -458,3 +458,53 @@ def test_finite_penalties_still_apply(penalty):
             continue  # repetition_penalty <= 0 is deliberately refused
         out = fn(logits, [1, 2, 3], **{kwarg: penalty})
         assert torch.isfinite(out).all(), f"{fn.__name__} produced a non-finite logit"
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"repetition_penalty": float("nan")},
+        {"frequency_penalty": float("nan")},
+        {"presence_penalty": float("nan")},
+        {"logit_bias": {1: float("nan")}},
+        {"repetition_penalty": float("inf")},
+        {"frequency_penalty": float("inf")},
+    ],
+)
+def test_the_fused_penalty_path_refuses_non_finite_values(kwargs):
+    """`apply_penalties` is the path the decode loops actually call.
+
+    Guarding only the four standalone helpers would be decorative: every decode
+    loop goes through this fused function, where all four arguments written as NaN
+    reached the logits and produced a NaN distribution.
+    """
+    with pytest.raises(ValueError, match="must be finite"):
+        apply_penalties(torch.randn(20), [1, 2, 3], **kwargs)
+
+
+def test_the_fused_penalty_path_still_applies_finite_values():
+    """The guards must not disable the optimisation they were added to."""
+    logits = torch.randn(20)
+
+    out = apply_penalties(
+        logits,
+        [1, 2, 3],
+        repetition_penalty=1.2,
+        frequency_penalty=0.3,
+        presence_penalty=0.1,
+        logit_bias={4: -5.0},
+    )
+
+    assert torch.isfinite(out).all()
+    assert not torch.equal(out, logits), "the penalties must still change the logits"
+
+
+@pytest.mark.parametrize("penalty", [float("nan"), float("inf")])
+def test_the_fused_path_refuses_non_finite_values_with_an_empty_history(penalty):
+    """A non-finite penalty is invalid even when nothing has been seen yet.
+
+    An empty history makes every penalty a no-op, which is why the early return
+    sits after the checks rather than before them.
+    """
+    with pytest.raises(ValueError, match="must be finite"):
+        apply_penalties(torch.randn(20), [], frequency_penalty=penalty)

@@ -299,6 +299,21 @@ def apply_penalties(
     # been seen. Mirrors apply_repetition_penalty's guard ordering.
     if repetition_penalty != 1.0 and repetition_penalty <= 0:
         raise ValueError(f"repetition_penalty must be > 0, got {repetition_penalty!r}")
+    # The same non-finite checks the four standalone helpers carry. This fused
+    # path is the one the decode loops actually call, so leaving it unguarded
+    # would make the helpers' guards decorative: measured, all four arguments
+    # written as NaN reach the logits here and produce a NaN distribution.
+    for label, value in (
+        ("repetition_penalty", repetition_penalty),
+        ("frequency_penalty", frequency_penalty),
+        ("presence_penalty", presence_penalty),
+    ):
+        if not math.isfinite(value):
+            raise ValueError(f"{label} must be finite, got {value!r}")
+    if logit_bias:
+        for bias_value in logit_bias.values():
+            if not math.isfinite(bias_value):
+                raise ValueError(f"logit_bias values must be finite, got {bias_value!r}")
 
     hist_active = repetition_penalty != 1.0 or frequency_penalty != 0.0 or presence_penalty != 0.0
     # logit_bias does not depend on the history: it must still be applied even
