@@ -252,6 +252,35 @@ GUARDS: tuple[Guard, ...] = (
         broken="        denom = float(phi_q @ self.z)\n        if denom == 0.0:",
         test="tests/core/attn/test_infinite.py",
     ),
+    # --- the shifted next-token factorization ---------------------------------
+    #
+    # Four independent copies of the same shift live in the tree (lm_task, GRPO,
+    # multimodal, distill), and getting it wrong is invisible in the loss value:
+    # an un-shifted pair still produces a finite number, just one that lets the
+    # model copy its input instead of predicting the next token. Three of the
+    # four had no test until recently, so the mutations are recorded here to keep
+    # the new tests honest.
+    Guard(
+        name="grpo-shifted-log-probs",
+        source="src/llm/training/tasks/grpo_task.py",
+        fixed="        shift_logits = logits[..., :-1, :].contiguous()\n        shift_ids = ids[..., 1:].contiguous()",
+        broken="        shift_logits = logits.contiguous()\n        shift_ids = ids.contiguous()",
+        test="tests/training/test_grpo.py",
+    ),
+    Guard(
+        name="multimodal-shifted-loss",
+        source="src/llm/multimodal/task.py",
+        fixed="        shift_logits = logits[..., :-1, :].contiguous()\n        shift_labels = labels[..., 1:].contiguous()",
+        broken="        shift_logits = logits.contiguous()\n        shift_labels = labels.contiguous()",
+        test="tests/multimodal/test_task.py",
+    ),
+    Guard(
+        name="distill-shifted-pair",
+        source="src/llm/training/tasks/distill_task.py",
+        fixed="        shift_logits = logits[..., :-1, :].contiguous()\n        shift_labels = labels[..., 1:].contiguous()",
+        broken="        shift_logits = logits.contiguous()\n        shift_labels = labels.contiguous()",
+        test="tests/training/test_distill_task.py",
+    ),
 )
 
 
