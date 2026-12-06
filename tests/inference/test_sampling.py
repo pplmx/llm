@@ -337,3 +337,38 @@ class TestSamplingSurvivesHalfPrecisionLogits:
         probs = sampling_probs(logits, temperature=1.0)
         assert torch.isfinite(probs).all()
         assert probs.argmax().item() == 1, "the largest logit must keep the largest probability"
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+def test_a_non_finite_temperature_is_refused(bad):
+    """NaN and inf are not temperatures, and neither failed loudly before.
+
+    ``nan`` compares False against both ``== 0`` and ``< 0``, so it passed the
+    greedy check and the negative check and only failed later inside
+    ``torch.multinomial`` with "probability tensor contains either `inf`, `nan`
+    or element < 0" -- an error naming neither temperature nor sampling. ``inf``
+    was worse: dividing by it flattens every logit to 0, so the distribution
+    becomes uniform and generation returns an arbitrary token with no error at
+    all.
+    """
+    with pytest.raises(ValueError, match="temperature must be finite"):
+        sample_next_token(torch.randn(8), temperature=bad)
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf")])
+def test_sampling_probs_refuses_a_non_finite_temperature(bad):
+    """The distribution helper must refuse it too, not just the sampler.
+
+    Speculative decoding scores acceptance against these probabilities, so a NaN
+    vector here would corrupt the acceptance ratio rather than raise.
+    """
+    with pytest.raises(ValueError, match="temperature must be finite"):
+        sampling_probs(torch.randn(8), temperature=bad)
+
+
+def test_a_finite_temperature_still_samples():
+    """The guard must not reject the values it is meant to allow."""
+    probs = sampling_probs(torch.randn(8), temperature=0.7)
+
+    assert torch.isfinite(probs).all()
+    assert abs(float(probs.sum()) - 1.0) < 1e-5

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections import Counter
 from collections.abc import Mapping
 from typing import Any
@@ -397,6 +398,12 @@ def sampling_probs(
     # distribution.
     if temperature <= 0:
         raise ValueError(f"temperature must be > 0, got {temperature!r}")
+    if not math.isfinite(temperature):
+        # NaN passes both <= 0 and > 0 (every comparison with NaN is False), so
+        # it reached the division and produced a NaN distribution; +inf flattened
+        # every logit to 0 and produced a uniform one, i.e. a valid sampler over
+        # an arbitrary distribution. Neither is a temperature a caller can mean.
+        raise ValueError(f"temperature must be finite, got {temperature!r}")
     # ``top_k <= 0`` makes torch.topk's ``k`` out of range and surfaces as a new
     # cryptic IndexError; reject it with a clear message.
     if top_k is not None and top_k < 1:
@@ -468,6 +475,14 @@ def sample_next_token(
     """Sample one token id from 1D logits."""
     if temperature == 0:
         return int(torch.argmax(logits, dim=-1).item())
+    if not math.isfinite(temperature):
+        # NaN compares False against BOTH == 0 and < 0, so it slipped past the
+        # two checks below and failed later inside torch.multinomial with
+        # "probability tensor contains either `inf`, `nan` or element < 0" -- a
+        # message naming neither temperature nor sampling. +inf is worse: the
+        # division flattens every logit to 0, so the distribution becomes uniform
+        # and generation returns a random token with no error at all.
+        raise ValueError(f"temperature must be finite, got {temperature!r}")
     if temperature < 0:
         # A negative temperature silently inverts the logits, making the
         # sampler anti-greedy (draw the lowest-logit token) with no error.
