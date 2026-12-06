@@ -121,3 +121,80 @@ def test_multimodal_engine_fused_training_converges():
         assert acc > 0.7, f"fused text accuracy too low: {acc:.3f}"
     finally:
         torch.set_num_threads(prev)
+
+
+# --- _multimodal_loss: the shift and its length guard ----------------------
+#
+# This is the third copy of the canonical shifted next-token factorization (the
+# LM task, the GRPO task and here). SFT, DPO and GRPO each pin their guard; this
+# one has no test at all, so nothing would notice if the shift or the guard were
+# dropped while every shape still lined up.
+
+
+def test_multimodal_loss_uses_the_shifted_next_token_pair():
+    """logits[t] must score labels[t+1] — the canonical shift.
+
+    The regression this protects against: gathering labels[t] from
+    logits[t] lets the model copy its input through the residual stream
+    instead of predicting, which raises the reported accuracy while learning
+    nothing.
+    """
+    from llm.multimodal.task import MultimodalTask
+
+    torch.manual_seed(0)
+    config = _config()
+    module = MultimodalDataModule(config, modality="linear", input_dim=16)
+    task = MultimodalTask(config, module)
+
+    fixed_logits = torch.randn(2, 5, 32)
+
+    class _FakeModel(torch.nn.Module):
+        def forward(self, input_ids, **kwargs):
+            return fixed_logits
+
+    batch = {
+        "input_ids": torch.zeros(2, 5, dtype=torch.long),
+        "labels": torch.tensor([[0, 1, 2, 3, 4], [5, 6, 7, 8, 9]]),
+        "modal_embeds": torch.zeros(2, 5, 16),
+    }
+    criterion = torch.nn.CrossEntropyLoss()
+
+    got = task._multimodal_loss(batch, _FakeModel(), criterion)
+
+    shifted = criterion(
+        fixed_logits[..., :-1, :].contiguous().view(-1, fixed_logits.size(-1)),
+        batch["labels"][..., 1:].contiguous().view(-1),
+    )
+    unshifted = criterion(
+        fixed_logits.contiguous().view(-1, fixed_logits.size(-1)),
+        batch["labels"].contiguous().view(-1),
+    )
+    assert not torch.isclose(shifted, unshifted), (
+        "shifted and un-shifted losses coincide here, so this test could not tell them apart"
+    )
+    assert torch.isclose(got, shifted), (
+        f"_multimodal_loss returned {got.item()}, which is not the SHIFTED loss {shifted.item()}"
+    )
+
+
+def test_multimodal_loss_refuses_a_single_token_batch():
+    """A length-1 sequence has no next token; the guard must refuse it."""
+    import pytest
+
+    from llm.multimodal.task import MultimodalTask
+
+    config = _config()
+    module = MultimodalDataModule(config, modality="linear", input_dim=16)
+    task = MultimodalTask(config, module)
+
+    class _FakeModel(torch.nn.Module):
+        def forward(self, input_ids, **kwargs):
+            return torch.randn(input_ids.shape[0], input_ids.shape[1], 32, requires_grad=True)
+
+    batch = {
+        "input_ids": torch.zeros(2, 1, dtype=torch.long),
+        "labels": torch.zeros(2, 1, dtype=torch.long),
+        "modal_embeds": torch.zeros(2, 1, 16),
+    }
+    with pytest.raises(ValueError, match="sequence length must be > 1"):
+        task._multimodal_loss(batch, _FakeModel(), torch.nn.CrossEntropyLoss())
