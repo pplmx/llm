@@ -102,6 +102,8 @@
 | `just build` / `just image`                                | wheel / Docker 镜像                                        |
 | `just verify-guards`                                       | 回退每条已记录的修复，确认对应守卫测试变红                 |
 | `just wheel-check`                                         | 构建 wheel 并在干净 venv 中安装使用（发布前必跑）          |
+| `just preflight`                                           | GPU 主机上一键跑完全部门槛（check → docs → 各测试集）      |
+| `just determinism`                                         | 跑两遍 CPU 闸门逐测试比对，检测顺序 / RNG 依赖             |
 
 ## 6. Commit 规范（业界约定）
 
