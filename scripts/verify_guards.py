@@ -341,6 +341,14 @@ GUARDS: tuple[Guard, ...] = (
         broken="_SHADOW_SENSITIVE_FIELDS = frozenset()",
         test="tests/serving/test_config_env_shadowing.py",
     ),
+    # --- a non-finite sampling temperature must not reach torch.multinomial ---
+    Guard(
+        name="sampling-temperature-finite",
+        source="src/llm/generation/sampling.py",
+        fixed="    if not math.isfinite(temperature):",
+        broken="    if False:",
+        test="tests/inference/test_sampling.py",
+    ),
 )
 
 
