@@ -361,6 +361,21 @@ GUARDS: tuple[Guard, ...] = (
         broken="        if False:",
         test="tests/inference/test_sampling.py",
     ),
+    # --- non-finite values in the two training-side numeric guards -----------
+    Guard(
+        name="distillation-temperature-finite",
+        source="src/llm/training/distillation.py",
+        fixed="        if not math.isfinite(temperature):",
+        broken="        if False:",
+        test="tests/training/test_distillation.py",
+    ),
+    Guard(
+        name="clip-max-norm-finite",
+        source="src/llm/training/distributed/zero.py",
+        fixed="        if not math.isfinite(max_norm):",
+        broken="        if False:",
+        test="tests/training/distributed/test_zero_optimizer.py",
+    ),
 )
 
 
