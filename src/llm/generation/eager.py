@@ -11,6 +11,7 @@ from llm.generation.sampling import (
 )
 from llm.models.decoder import DecoderModel
 from llm.tokenization.simple_tokenizer import SimpleCharacterTokenizer
+from llm.tokenization.tokenizer import IncrementalDecoder
 
 
 def _mask_pad_logits(
@@ -159,6 +160,9 @@ def stream_generate(
     # Text produced so far, kept only when a logits processor needs it (a
     # constrained-decoding grammar is a function of the whole prefix).
     produced_text = ""
+    # Decodes the generated ids as a growing document rather than one token at a
+    # time, so a character split across tokens is emitted whole (see the class).
+    incremental = IncrementalDecoder(tokenizer)
 
     # Stop-sequence tracking. We use a small buffer (``buffer``) that
     # holds decoded text not yet yielded to the caller. After each new
@@ -212,9 +216,18 @@ def stream_generate(
                 yield buffer
             return
         generated_ids.append(token_id)
-        text_chunk = tokenizer.decode([token_id])
+        # ``decode([token_id])`` per token is wrong for a byte-level vocab: a
+        # multi-byte character is split across tokens and each fragment decodes
+        # alone to U+FFFD, so a Chinese reply streamed as replacement characters
+        # while a non-streamed one spelled it correctly. ``IncrementalDecoder``
+        # decodes the whole prefix and emits only what became complete.
+        text_chunk = incremental.push(token_id)
         if logits_processor is not None:
-            produced_text += text_chunk
+            # The grammar needs the exact document, including a character whose
+            # bytes have not all arrived yet; ``text_chunk`` deliberately holds
+            # that back, and feeding U+FFFD instead would fail the grammar on
+            # text the model never produced.
+            produced_text = incremental.full_text
 
         if stops and text_chunk:
             buffer += text_chunk
@@ -253,10 +266,19 @@ def stream_generate(
         )
         mask_undecodable_logits(next_token_logits, getattr(tokenizer, "vocab_size", None))
 
+    # Emit anything the incremental decoder held back because the stream ended
+    # mid-character. Without this a reply truncated mid-way through a multi-byte
+    # character would silently lose its last character.
+    tail = incremental.finalize()
+    if tail:
+        buffer += tail
+
     # Flush any remaining buffered text after the loop ends (e.g. when
     # the buffer never exceeded max_stop_len or no stop sequence was found).
     if stops and buffer:
         yield buffer
+    elif tail:
+        yield tail
 
 
 def generate(

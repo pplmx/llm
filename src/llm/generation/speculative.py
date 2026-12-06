@@ -34,6 +34,7 @@ from llm.generation.sampling import (
     sampling_probs,
 )
 from llm.models.decoder import DecoderModel
+from llm.tokenization.tokenizer import IncrementalDecoder
 
 
 # Type alias for the (model, tokenizer) pair the speculative backend
@@ -359,6 +360,10 @@ def speculative_generate(
         prompt_ids = prompt_ids[-keep:]
 
     generated_ids: list[int] = list(prompt_ids)
+    # Decode the generated ids as a growing document rather than one token at a
+    # time: a byte-level vocabulary splits a multi-byte character across tokens
+    # and each fragment decodes alone to U+FFFD (see ``IncrementalDecoder``).
+    incremental = IncrementalDecoder(tokenizer)
     # Normalize to a tuple — HF tokenizers can expose ``eos_token_id`` as a
     # list, and an int-vs-list equality never fires (list-eos regression).
     eos_ids = normalize_eos_ids(getattr(tokenizer, "eos_token_id", None))
@@ -438,7 +443,7 @@ def speculative_generate(
                     yield buffer
                 return
             generated_ids.append(tok)
-            text_chunk = tokenizer.decode([tok])
+            text_chunk = incremental.push(tok)
             if stops and text_chunk:
                 buffer += text_chunk
                 for s in stops:
@@ -465,7 +470,7 @@ def speculative_generate(
                     yield buffer
                 return
             generated_ids.append(bonus)
-            text_chunk = tokenizer.decode([bonus])
+            text_chunk = incremental.push(bonus)
             if stops and text_chunk:
                 buffer += text_chunk
                 for s in stops:

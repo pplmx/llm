@@ -515,7 +515,13 @@ class ContinuousBatchingEngine:
             # FINISHED, so the drain here simply stops short of the EOS.
             if eos_ids and token_id in eos_ids:
                 break
-            text_chunk = self.tokenizer.decode([token_id])
+            # Decode the sequence's ids as a growing document, so a character
+            # split across tokens is emitted whole instead of as U+FFFD.
+            if sequence._decoder is None:
+                from llm.tokenization.tokenizer import IncrementalDecoder
+
+                sequence._decoder = IncrementalDecoder(self.tokenizer)
+            text_chunk = sequence._decoder.push(token_id)
             if stops and text_chunk:
                 buffer += text_chunk
                 for s in stops:

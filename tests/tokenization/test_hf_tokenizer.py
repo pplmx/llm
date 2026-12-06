@@ -228,3 +228,134 @@ def test_vocab_size_matches_the_base_vocabulary_without_added_tokens(tokenizer_d
     """With no added tokens the two notions agree, so the fix changes nothing."""
     tokenizer = HFTokenizer(str(tokenizer_dir))
     assert tokenizer.vocab_size == len(tokenizer._tokenizer)
+
+
+# --- incremental decoding of a byte-level vocabulary ------------------------
+#
+# A byte-level BPE tokenizer splits a multi-byte character across tokens, and
+# each fragment decodes ALONE to U+FFFD. Every streaming path in this repo
+# accumulated text with ``decode([token_id])``, so a Chinese reply streamed as
+# replacement characters while the same ids decoded whole spelled the text
+# correctly. These tests pin the decoder that fixes it.
+
+
+def _write_byte_level_tokenizer(directory: pathlib.Path) -> pathlib.Path:
+    """Save a byte-level BPE tokenizer that splits multi-byte characters.
+
+    The corpus is ASCII-only on purpose: the trained vocabulary then has no
+    whole-character token for ``中``, so it MUST be produced as several byte
+    fragments — which is exactly the case a per-token decode gets wrong.
+    """
+    from tokenizers import Tokenizer, decoders, models, pre_tokenizers, trainers
+    from transformers import PreTrainedTokenizerFast
+
+    backend = Tokenizer(models.BPE())
+    backend.pre_tokenizer = pre_tokenizers.ByteLevel(add_prefix_space=False)
+    backend.decoder = decoders.ByteLevel()
+    backend.train_from_iterator(
+        ['abc def 123 {"a":1} hello world'] * 50,
+        trainers.BpeTrainer(
+            vocab_size=280,
+            special_tokens=["<pad>", "<eos>"],
+            initial_alphabet=pre_tokenizers.ByteLevel.alphabet(),
+            show_progress=False,
+        ),
+    )
+    fast = PreTrainedTokenizerFast(tokenizer_object=backend, eos_token="<eos>", pad_token="<pad>")
+    fast.save_pretrained(str(directory))
+    return directory
+
+
+@pytest.fixture
+def byte_level_tokenizer(tmp_path: pathlib.Path):
+    return HFTokenizer.from_pretrained(str(_write_byte_level_tokenizer(tmp_path / "byte_level")))
+
+
+def test_the_fixture_really_splits_a_multibyte_character(byte_level_tokenizer):
+    """Guard the guard: if the vocabulary stopped splitting, the tests below would
+    pass vacuously. Assert the precondition they depend on."""
+    ids = byte_level_tokenizer.encode("中")
+    assert len(ids) > 1, f"the fixture no longer splits '中' into fragments: {ids}"
+    # And the per-token decode is genuinely wrong, which is the defect itself.
+    joined = "".join(byte_level_tokenizer.decode([i]) for i in ids)
+    assert joined != "中", "the fixture stopped reproducing the defect"
+    assert "\ufffd" in joined
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '中文 {"a":1}',
+        '{"名字": "张三"}',
+        "aaa中bbb",
+        "hello",
+        "mix 中 and ascii end",
+        "中文中文",
+        "😀 emoji",
+        "a\ufffd b",
+    ],
+)
+def test_incremental_decode_reproduces_the_whole_text(byte_level_tokenizer, text):
+    """Streaming must yield exactly what a single full decode yields.
+
+    Concatenating the pushed chunks and the final tail has to equal the text the
+    ids stand for — including a character split across tokens, and including a
+    genuine U+FFFD that the text itself contains (which must not be confused
+    with the one a split character produces).
+    """
+    from llm.tokenization.tokenizer import IncrementalDecoder
+
+    ids = byte_level_tokenizer.encode(text)
+    decoder = IncrementalDecoder(byte_level_tokenizer)
+    streamed = "".join(decoder.push(i) for i in ids) + decoder.finalize()
+    assert streamed == text, f"streamed {streamed!r} instead of {text!r}"
+    assert decoder.full_text == text
+
+
+def test_incremental_decode_never_emits_half_a_character(byte_level_tokenizer):
+    """No chunk may end with a replacement character.
+
+    That is the whole point: a caller renders each chunk as it arrives, so a
+    half-decoded character would be shown as tofu and could never be repaired.
+    """
+    from llm.tokenization.tokenizer import IncrementalDecoder
+
+    text = "中文测试 😀 end"
+    decoder = IncrementalDecoder(byte_level_tokenizer)
+    chunks = [decoder.push(i) for i in byte_level_tokenizer.encode(text)]
+    chunks.append(decoder.finalize())
+    assert "".join(chunks) == text
+    for chunk in chunks:
+        assert not chunk.endswith("\ufffd"), f"a chunk ended mid-character: {chunk!r}"
+
+
+def test_incremental_decode_holds_back_until_the_character_completes(byte_level_tokenizer):
+    """The fragments of one character must not be emitted separately."""
+    from llm.tokenization.tokenizer import IncrementalDecoder
+
+    ids = byte_level_tokenizer.encode("中")
+    decoder = IncrementalDecoder(byte_level_tokenizer)
+    chunks = [decoder.push(i) for i in ids]
+    # Everything except the last fragment yields nothing: the character is not
+    # complete until the final byte arrives.
+    assert "".join(chunks[:-1]) == "", f"a partial character was emitted: {chunks}"
+    assert chunks[-1] == "中", f"the completed character was not emitted whole: {chunks}"
+
+
+def test_incremental_decode_reports_a_stream_cut_mid_character(byte_level_tokenizer):
+    """A stream truncated inside a character must still yield something sane.
+
+    ``finalize`` is the caller's signal that generation ended; it must not drop
+    the held text silently, and it must not leave the decoder claiming more was
+    emitted than the ids support.
+    """
+    from llm.tokenization.tokenizer import IncrementalDecoder
+
+    ids = byte_level_tokenizer.encode("中")
+    decoder = IncrementalDecoder(byte_level_tokenizer)
+    first = decoder.push(ids[0])
+    assert first == "", "a single byte fragment cannot be a character"
+    tail = decoder.finalize()
+    # Either the fragment completed (only possible if the fixture did not split)
+    # or nothing more can be said: in both cases the parts agree with full_text.
+    assert first + tail == decoder.full_text

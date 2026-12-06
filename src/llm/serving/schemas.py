@@ -90,6 +90,13 @@ class Sequence:
     logits_processor: Any = None
     stop: str | list[str] | None = None
 
+    # Per-sequence incremental decoder. ``decode([token_id])`` per token is wrong
+    # for a byte-level vocabulary — a multi-byte character is split across tokens
+    # and each fragment decodes alone to U+FFFD — so the drained text would be
+    # replacement characters where the same ids decoded whole give Chinese (or an
+    # emoji). State is per sequence because each one has its own id stream.
+    _decoder: Any = field(default=None, repr=False, compare=False)
+
     def __post_init__(self):
         self._prompt_len = len(self.input_ids)
 

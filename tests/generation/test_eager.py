@@ -17,8 +17,14 @@ These tests close coverage gaps in:
   truncation during the decode loop.
 """
 
+# ruff: noqa: S106
+# S106 (hardcoded password) fires on the ``eos_token`` / ``pad_token`` keyword
+# arguments used to build the byte-level test tokenizer below. They are
+# vocabulary entries for a throwaway fixture, not credentials.
+
 from __future__ import annotations
 
+import pathlib
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -1363,3 +1369,114 @@ def test_batch_generate_use_cache_false(tiny_model):
     # The stop tokenizer decodes one char per call, so each row is a single
     # (shared) character — but the key parity assertion is cache == no-cache.
     assert all(len(s) == 1 for s in out_nocache)
+
+
+# --- streaming a multi-byte character (byte-level vocabularies) -------------
+#
+# ``decode([token_id])`` per token is not what a byte-level BPE tokenizer means:
+# a multi-byte character is split across tokens and each fragment decodes ALONE
+# to U+FFFD. The eager loop accumulated text that way, so a Chinese reply
+# streamed as replacement characters while a non-streamed one was correct.
+
+# ``eos_token`` / ``pad_token`` below are vocabulary entries for a throwaway
+# tokenizer, not credentials (S106).
+
+
+def _write_byte_level_tokenizer(directory: pathlib.Path) -> pathlib.Path:
+    from tokenizers import Tokenizer, decoders, models, pre_tokenizers, trainers
+    from transformers import PreTrainedTokenizerFast
+
+    backend = Tokenizer(models.BPE())
+    backend.pre_tokenizer = pre_tokenizers.ByteLevel(add_prefix_space=False)
+    backend.decoder = decoders.ByteLevel()
+    # ASCII-only corpus: the vocabulary then has no whole ``中`` token, so it must
+    # be produced as several byte fragments.
+    backend.train_from_iterator(
+        ["abc def 123"] * 50,
+        trainers.BpeTrainer(
+            vocab_size=280,
+            special_tokens=["<pad>", "<eos>"],
+            initial_alphabet=pre_tokenizers.ByteLevel.alphabet(),
+            show_progress=False,
+        ),
+    )
+    fast = PreTrainedTokenizerFast(tokenizer_object=backend, eos_token="<eos>", pad_token="<pad>")
+    fast.save_pretrained(str(directory))
+    return directory
+
+
+@pytest.fixture
+def byte_level_tokenizer(tmp_path):
+    from llm.tokenization.tokenizer import HFTokenizer
+
+    path = _write_byte_level_tokenizer(tmp_path / "byte_level")
+    return HFTokenizer.from_pretrained(str(path))
+
+
+def _stream_forced_ids(model, tokenizer, ids, **kwargs):
+    """Run ``stream_generate`` but force it to emit ``ids``, one per step."""
+    import llm.generation.eager as eager_module
+
+    forced = iter(ids)
+    original = eager_module.sample_next_token
+    eager_module.sample_next_token = lambda *a, **k: next(forced)
+    try:
+        return list(
+            eager_module.stream_generate(
+                model=model,
+                tokenizer=tokenizer,
+                prompt="x",
+                max_new_tokens=len(ids),
+                temperature=0.0,
+                **kwargs,
+            )
+        )
+    finally:
+        eager_module.sample_next_token = original
+
+
+def test_streaming_a_split_multibyte_character_emits_the_real_text(byte_level_tokenizer):
+    """The end-to-end behaviour a caller sees: text, not replacement characters.
+
+    Measured before the fix: the same forced ids streamed as ``['\ufffd',
+    '\ufffd', '\ufffd']``; now the fragments are held back and ``中`` arrives
+    whole.
+    """
+    ids = byte_level_tokenizer.encode("中文")
+    assert len(ids) > 2, f"the fixture stopped splitting the text: {ids}"
+
+    model = DecoderModel(
+        vocab_size=byte_level_tokenizer.vocab_size,
+        hidden_size=16,
+        num_layers=1,
+        num_heads=2,
+        max_seq_len=32,
+        device="cpu",
+    )
+    chunks = _stream_forced_ids(model, byte_level_tokenizer, ids)
+
+    streamed = "".join(chunks)
+    assert streamed == "中文", f"streamed {streamed!r} instead of '中文'"
+    assert "\ufffd" not in streamed, "a caller would render replacement characters"
+    for chunk in chunks:
+        assert not chunk.endswith("\ufffd"), f"a chunk ended mid-character: {chunk!r}"
+
+
+def test_ascii_streaming_is_unchanged(byte_level_tokenizer):
+    """A one-token-per-character stream must still arrive one token at a time.
+
+    The fix must not delay ordinary text: ``多``-free ASCII decodes per token, so
+    each step emits immediately exactly as before.
+    """
+    model = DecoderModel(
+        vocab_size=byte_level_tokenizer.vocab_size,
+        hidden_size=16,
+        num_layers=1,
+        num_heads=2,
+        max_seq_len=32,
+        device="cpu",
+    )
+    ids = byte_level_tokenizer.encode("abc")
+    chunks = _stream_forced_ids(model, byte_level_tokenizer, ids)
+    assert "".join(chunks) == "abc"
+    assert all(chunk for chunk in chunks), f"an ASCII token was held back: {chunks}"
