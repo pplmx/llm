@@ -812,3 +812,54 @@ def test_every_adr_in_the_index_is_also_in_the_navigation():
 
     missing = sorted(name for name in linked if name not in nav_text)
     assert not missing, f"ADR index links these, but nav does not show them: {missing}"
+
+
+# --- the documented gate matrix must match the real one --------------------
+#
+# `docs/development/test-architecture.md` states the coverage floor and lists the
+# recipes a reader should run. Both drifted: the table said
+# ``--cov-fail-under=77`` long after the floor was raised to 84, and
+# ``wheel-check`` / ``check`` / ``docs`` / ``preflight`` were absent entirely.
+# A stale number here is worse than a missing one: it tells a reader the gate is
+# looser than it is, so a real regression looks acceptable.
+
+
+def _coverage_floors() -> dict[str, list[int]]:
+    """``{file: [floors]}`` for every ``fail_under`` / ``--cov-fail-under``."""
+    import re as _re
+
+    root = _DOCS.parent
+    found: dict[str, list[int]] = {}
+    for rel in ("pyproject.toml", "Justfile"):
+        text = (root / rel).read_text(encoding="utf-8")
+        values = [int(m) for m in _re.findall(r"cov-fail-under=(\d+)", text)]
+        values += [int(m) for m in _re.findall(r"^fail_under = (\d+)$", text, _re.MULTILINE)]
+        if values:
+            found[rel] = values
+    return found
+
+
+def test_the_documented_coverage_floor_matches_every_real_one():
+    """One floor, stated once per file — and the docs must repeat it exactly."""
+    import re as _re
+
+    floors = _coverage_floors()
+    assert floors, "no coverage floor found — the scan probably broke"
+    distinct = {v for values in floors.values() for v in values}
+    assert len(distinct) == 1, f"the floor is not one value across the repo: {floors}"
+    (real,) = distinct
+
+    doc = (_DOCS / "development" / "test-architecture.md").read_text(encoding="utf-8")
+    documented = [int(m) for m in _re.findall(r"cov-fail-under=(\d+)", doc)]
+    assert documented, "the test-architecture table no longer states the coverage floor"
+    wrong = [value for value in documented if value != real]
+    assert not wrong, f"docs state cov-fail-under={wrong}, but the real floor is {real}"
+
+
+def test_the_documented_gate_table_lists_the_gates_that_are_easy_to_miss():
+    """`wheel-check` in particular: a green suite says nothing about the artefact."""
+    doc = (_DOCS / "development" / "test-architecture.md").read_text(encoding="utf-8")
+    for recipe in ("check", "docs", "wheel-check", "preflight"):
+        assert f"`{recipe}`" in doc, (
+            f"the gate matrix does not mention `just {recipe}`, which is not implied by any marker-based suite"
+        )

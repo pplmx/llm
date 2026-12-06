@@ -152,7 +152,7 @@ multi-rank NCCL.
 | --------------- | --------------------------------------------------- | -------------------------------------------- |
 | `test-quick`    | `quick`                                             | < 1 min iterative smoke                      |
 | `test-fast`     | `not heavy/e2e/gpu/multi_gpu/need_gpu/full_cluster` | CPU-clean daily dev gate (~5 min)            |
-| `test-cov-fast` | same as `test-fast` + coverage                      | **per-push CI gate** (`--cov-fail-under=77`) |
+| `test-cov-fast` | same as `test-fast` + coverage                      | **per-push CI gate** (`--cov-fail-under=84`) |
 | `test`          | all markers                                         | full suite on a GPU host                     |
 | `test-gpu`      | `gpu OR multi_gpu OR need_gpu OR full_cluster`      | GPU-only, on a GPU host / self-hosted runner |
 | `test-heavy`    | `heavy`                                             | slow resource tests (separate job)           |
@@ -160,6 +160,25 @@ multi-rank NCCL.
 | `test-cov`      | all markers + coverage                              | authoritative deep gate (scheduled)          |
 
 All recipes run `uv run --frozen`.
+
+### Gates that are not pytest marker selections
+
+The table above covers the marker-based suites. Four more recipes check things a
+test selection cannot, and none of them is implied by the others:
+
+| Recipe        | What it proves                                                                                                       |
+| ------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `check`       | lockfile is current, `ruff` + `ty` clean, every example compiles                                                     |
+| `docs`        | the mkdocs site builds with `--strict`                                                                               |
+| `wheel-check` | the built wheel INSTALLS into a clean venv and runs: `llm --version`, every subcommand, every module, the registries |
+| `preflight`   | runs check + docs + test-fast + test-gpu + test-heavy + test-e2e in order, on a GPU host                             |
+
+`wheel-check` is the one that surprises people: a green suite says nothing about
+the artefact. A release once shipped a CLI that could not start at all, because
+`typer` was only a transitive dependency — no test had ever installed the wheel.
+`docs` is likewise not covered by the suite: `mkdocs --strict` promotes WARNINGs,
+so a markdown file that exists but is missing from `nav` is only an INFO line and
+builds "successfully" while being unreachable on the site.
 
 ## CI split (`.github/workflows/ci.yml`)
 
