@@ -356,3 +356,12 @@ def test_the_documented_marker_selection_matches_the_justfile() -> None:
     assert fast is not None, "test-fast no longer passes a -m expression"
     assert "not heavy" in fast, fast
     assert "not e2e" in fast, fast
+
+    # The two coverage gates are the pair a reader most easily mixes up: one
+    # narrows to the CPU-clean set, the other runs everything. The doc says "same
+    # as test-fast + coverage" and "all markers + coverage", so the recipes must
+    # stay in that relationship.
+    assert _marker_selection("test-cov-fast") == fast, "test-cov-fast must select exactly what test-fast selects"
+    assert _marker_selection("test-cov") is None, (
+        "test-cov must not pass -m: it is the deep gate that runs every marker"
+    )
