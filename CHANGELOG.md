@@ -182,7 +182,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **The pre-commit hook/lock drift guard covers `ty` again, after silently missing it** (tooling). `.pre-commit-config.yaml` pins `astral-sh/ty-pre-commit` to a release and the hook resolves ty through `uv check --ty-version=<rev>`, so the pin and the locked ty can disagree — but `ty` had been dropped from the drift test's repo→distribution map when the hook was briefly a local one, and the commit that restored the upstream hook said the test covered ty again while the entry was never re-added. Nothing was red only because both happened to sit at `v0.0.107`. Verified by restoring that entry and pinning the hook back to `v0.0.107` against the now-1.0.0 environment: the test fails naming `ty` and both versions, and passes once the rev matches. Two stale comments alongside it (a `ty v0.0.87` example and a skip message that only mentioned ruff) are corrected.
 
-### Changed
 
 - **A static guard now enforces `@override` on every plugin hook, and it found 34 misses the hand pass could not see** (testing / training / data / multimodal): `tests/test_override_annotations.py` walks every module under `src/llm`, resolves in-repo base classes by name, and fails on any method sharing a base hook's name that is not annotated. It is structural rather than a fixed class list, so a new plugin family is covered the moment it is written; methods that merely *implement* an in-repo Protocol are exempt, because the engine calls those through the concrete class and `ty` rejects `@override` on them. Adding the guard was worth it immediately: the hand pass had annotated 80 methods, and the walk found **34 more genuine overrides** — the DPO / GRPO / SimPO / Distill / Multimodal tasks, six `DataModule` subclasses, `PromptDataModule`, `RejectionSampleDataModule`, `AIFeedbackDataModule` and `FunctionalKVCache` — for **114** in total. `docs/development/guide-extending.md` now states the convention on its sample `Callback`, since a plugin author who never annotates gets no protection at all. 2650 tests across core, data, multimodal and training pass.
 
@@ -520,285 +519,145 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
-### Added
 
 - **`ZeroStage2Optimizer`: ZeRO Stage-2 gradient sharding, bit-exact with Stage-1** (distributed): adds `ZeroStage2Optimizer` to `src/llm/training/distributed/zero.py`, subclassing the Stage-1 `ZeroOptimizer` so parameter ownership, the inner-optimizer shard, and the `state_dict` / `collective_state_dict` / `load_state_dict` / `zero_grad` contracts are inherited unchanged — a Stage-2 checkpoint keeps the same on-disk shape. New surface: `reduce_gradients_to_owners()` (mean-reduce then drop non-owned gradients) and `clip_gradients_globally()` (global L2 norm across ranks, which per ADR-014 must run BEFORE the reduction). Verified bit-exactly: 2-rank gloo training for 12 AdamW steps reaches the SAME weights as a single-process full-AdamW reference, and non-owned `.grad` is `None` afterwards. Two more tests pin the reduced value to the cross-rank mean and the clip factor to one common multiplier.
 
@@ -1065,7 +924,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-### Security
 
 - **HF Hub `revision` pinning** (supply-chain hardening): `hf_loader.from_pretrained`
   and `HFTokenizer` now accept an optional `revision` (tag / branch / commit)
@@ -1077,11 +935,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Checkpoint format unification (v2 split layout, ADR-006)** (P1, ecosystem integration): closes the long-standing gap between the training checkpoint (`torch.save` blob with weights + optimizer + scheduler + scaler + extra_state) and the HuggingFace compat layer (safetensors + JSON config). The training checkpoint is now a three-file sidecar set per checkpoint name (`latest` / `best` / `epoch_<N>`): `<name>.safetensors` carries the model weights via `safetensors.torch.save_file` (filtered to `Tensor` values only — non-tensor entries like optimizer step counts live in the extra-state sidecar); `<name>.meta.json` carries the JSON-serializable training metadata — `epoch` / `loss` / `best_loss` / `model_config` — plus a top-level `format_version: "2.0"` field for forward-compat migrations; `<name>.extra_state.pt` carries the `optimizer_state` / `scheduler_state` / `scaler_state` / `extra_state` as a single `torch.save` blob (these are arbitrary Python objects that don't fit cleanly into safetensors or JSON — Adam moment estimates, lr-scheduler step counts, `StreamDataState` instances). **Backward compatibility is preserved**: `CheckpointManager.load_checkpoint` accepts both the new layout AND the v0.0.5-era single-file `.pt` layout — auto-detected by file existence (`<stem>.pt` wins when present, split layout is the fallback when the legacy file is missing). The legacy path fires a one-shot `DeprecationWarning` recommending `llm-migrate-ckpt <path>` (a future CLI helper, deliberately out of scope for this slice — the in-place conversion can be a follow-up). `load_checkpoint_payload(path)` is a new public helper that returns the unified dict (keys: `model_state`, `model_config`, `epoch`, `loss`, `best_loss`, `optimizer_state`, `scheduler_state`, `scaler_state`, `extra_state`, `format_version`) or `None` if neither layout is present — useful for callers that want to introspect a checkpoint without instantiating a full `CheckpointManager`. `_cleanup_old_checkpoints` was updated to remove all three sidecars at the same stem (the legacy cleanup tracked `.pt` paths; we now translate to stems and remove `*.safetensors` + `*.meta.json` + `*.extra_state.pt`). `CheckpointConfig` is unchanged — no new fields, no new CLI flags. The existing `CheckpointManager.save_checkpoint` / `load_checkpoint` API is unchanged. Existing tests in `tests/training/test_checkpoint_manager.py` were updated to expect the new layout (`<stem>.safetensors` + `<stem>.meta.json` + `<stem>.extra_state.pt` per checkpoint name); e2e tests in `tests/e2e/test_resume_training.py`, `test_streaming_resume.py`, `test_dpo_main_path.py`, `test_sft_main_path.py`, `test_stream_lm_main_path.py` were updated to assert on the split sidecars (the streaming data cursor assertion moved from `<stem>.pt` to `<stem>.extra_state.pt` — that's where `extra_state` lives under v2; the epoch counter assertion moved from `torch.load(<stem>.pt)["epoch"]` to `json.loads(<stem>.meta.json)["epoch"]`). 10 new tests in `tests/training/test_checkpoint_format_split.py` cover: write side — `latest` / `best` write three sidecars, epoch sidecars only when `save_interval` triggers, `meta.json` carries `format_version` + epoch + loss + model_config, `extra_state.pt` carries optimizer + extra_state; read side — payload helper returns unified dict with correct `format_version`, `CheckpointManager.load_checkpoint` populates model + optimizer + scheduler + scaler + `loaded_extra_state`; legacy compat — hand-written v0.0.5 `.pt` loads with a one-shot `DeprecationWarning` (asserts the `llm-migrate-ckpt` hint appears in the message) + returns `None` for missing paths; rotation — `_cleanup_old_checkpoints` removes all three sidecars at the oldest stem. New ADR-006 (`docs/adr/006-checkpoint-format-unification.md`) records the decision context (single-file format's three problems: no partial loads, single point of failure, no human-readable metadata), the chosen solution (the three-file split with backward-compat loader), and consequences (partial-load speedup for Hub publishing + fine-tune restarts, fault isolation between weights and optimizer state, `jq`-able metadata; 3× more inodes per checkpoint, savetensors requires contiguous tensors so a `.detach().contiguous().clone()` peak is required, optimizer state still uses `torch.save` and isn't portable across torch major versions). Full training + e2e suites pass (260 + 37 tests); the only failing test in the broader sweep is `tests/core/test_kv_cache_invariants.py::test_prefill_faster_than_naive_loop`, a pre-existing CPU perf-sensitive flake (0.68× speedup vs the 2× threshold — a CPU-environment artifact, unrelated to this slice).
 
-### Security
 
 - **DVC integration** (P0 预训练 productization last item): closes the data-versioning gap in the streaming pretraining pipeline — large data artifacts (raw corpora, `seen_hashes_path` files written by the `DedupTextSource` wrapper, preprocessed token caches) can now be versioned OUTSIDE of git and re-fetched with a single `dvc pull` after a cache wipe, instead of re-downloading from HuggingFace. New `src/llm/data/dvc.py` exposes a small, lazy-imported Python surface: `compute_fingerprint_hash(fingerprint)` produces a stable sha256 of a `source_fingerprint()` dict (sorted JSON, `sort_keys=True`) so two equivalent fingerprints always hash the same; `init_dvc(repo_root, remote_url=None, remote_name="storage")` runs `dvc init` + `dvc remote add` + `dvc remote default` in one call (idempotent — returns `False` on the second call, `True` on the first); `dvc_add(path, fingerprint=None)` runs `dvc add` exactly once per (path, fingerprint-hash) pair and returns a metadata dict carrying the resolved path, the fingerprint hash, and an ISO-8601 versioned-at timestamp; `dvc_pull(path)` runs `dvc pull`; `dvc_status(path)` is a pure-filesystem probe (no shell-out, no import cost) returning one of `"tracked"` / `"untracked"` / `"not_found"` / `"no_dvc"`; `is_dvc_initialized(repo_root)` probes for a `.dvc/` subdir. **All writing helpers degrade gracefully when `dvc` isn't installed** — `DVC_AVAILABLE` is a module-level bool (lazily computed, cached after first call), and `dvc_add` / `dvc_pull` log a warning + return a sentinel (`None` / `False`) when the package is missing, so the streaming pipeline still works without DVC. `pyproject.toml` declares a new optional `[dvc]` group (`dvc>=3.0`); non-uv users get the same via `[project.optional-dependencies].dvc`. `dvc.yaml` at the repo root declares a minimal `track_dummy_corpus` stage (a no-op template so users can verify the DVC install works end-to-end) with a long comment explaining how to extend it with user-specific dataset acquisition stages (a `vars:` block with `data_fingerprint` / `dedup_algo` so fingerprint changes auto-trigger re-runs; concrete `cmd:` entries). `.dvcignore` excludes the standard non-data paths (`.venv/`, `__pycache__/`, `.pytest_cache/`, `htmlcov/`, `site/`, `checkpoints/`, `results/`, `*.log`, `core.*`) plus DVC's own bookkeeping (`.dvc/cache/`, `.dvc/tmp/`, `.dvc/jobs/`, `.dvc/lock`). 23 tests in `tests/data/test_dvc_integration.py` cover: `compute_fingerprint_hash` returns 64-char hex, identical dicts hash identically, key order is irrelevant (sorted JSON), nested structures round-trip, `pathlib.Path` instances are coerced via `default=str`, empty dict has a deterministic hash; filesystem probes (`is_dvc_initialized`, `dvc_status`) work without DVC installed (the "not installed" path) and correctly distinguish `tracked` / `untracked` / `not_found` / `no_dvc` (the "installed" path); `DVC_AVAILABLE` is a bool; `dvc_add` / `dvc_pull` return `None` / `False` when DVC is missing; `init_dvc` is idempotent + raises on CLI failure with stderr surfaced; `dvc_add` creates the `.dvc` marker + records the fingerprint hash in metadata + is idempotent on already-tracked paths + raises `FileNotFoundError` on missing targets; `dvc_pull` is a successful no-op for already-local artifacts (single-host setup with no remote) and raises for untracked paths. The DVC-installed tests use `pytest.mark.skipif(not DVC_AVAILABLE, ...)` so they cleanly skip on hosts without the optional dep installed — the same suite works in CI and in a dev environment with `uv sync --group dvc`. The full data test suite (111 tests) passes with dvc both installed and uninstalled.
 
-### Security
 
 - **Dependency CVE bumps — `tornado` + `urllib3`** (follow-on to the alert backlog
   below): `pip-audit` surfaced 9 new CVEs in two transitive deps — `tornado 6.5.7`
@@ -1098,12 +954,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Dependency CVE bumps** (P0 hygiene): closes the GitHub Dependabot alert backlog — `pip-audit` now reports **0 known vulnerabilities** (was 30 across 8 packages, of which 26 were actionable). Bumped direct deps: `torch>=2.12.0` → `torch>=2.13.0` (fixes PYSEC-2025-194, no breaking changes for our usage — torch.compile / DDP / AMP paths verified against the existing test suite). Bumped transitive deps via explicit pins: `pillow>=12.3.0` (18 CVEs — PYSEC-2026-2253/4/5/6/7 + -3451/2/3 + CVE-2026-54058/59197/59198/59200/59204), `setuptools>=83.0.0` (PYSEC-2026-3447), `pydantic-settings>=2.14.2` (GHSA-4xgf-cpjx-pc3j), `onnx>=1.22.0` (PYSEC-2026-2689), `starlette>=1.3.1` (PYSEC-2026-248/249), `nltk>=3.10.0` (PYSEC-2026-2078 — fixes via sacrebleu transitively). The pins live in their natural groups: `pillow` + `huggingface_hub` in `compat` (the HF pub/load path is the actual consumer), `nltk` in `eval` (sacrebleu pulls it), `setuptools` in `dev` (build-time only), `torch` + `pydantic-settings` + `starlette` in `[project]` (fastapi pulls starlette + pydantic-settings). Verified via `uv tool run pip-audit` (clean) and the full non-GPU test suite (`1397 passed, 20 skipped, 1 xfailed`). CUDA-only paths OOM in this environment (pre-existing — unrelated to the bumps); the GPU tests are gated by `not gpu and not multi_gpu` markers and run cleanly on a host with sufficient VRAM.
 
 - **ADR-014's collective primitives are now measured, and one of them corrected the ADR** (distributed): before writing `ZeroStage2Optimizer`, the three assumptions the design rests on were verified on gloo/CPU and pinned as tests in `tests/training/distributed/test_zero_stage2_primitives.py`. (1) `reduce_scatter_single(out, full, op=SUM)` sums the full buffers across ranks and hands each rank its own contiguous segment — with `/ world_size` that is exactly the global-average gradient Stage-1's DDP contract assumes (1.0 and 3.0 average to 2.0). (2) **The ADR originally named `reduce_scatter_tensor`, which is deprecated in this torch** and warns on every call; the ADR and the implementation now name `reduce_scatter_single`. (3) Clipping must run on the GLOBAL norm before the scatter: with ranks whose local grads differ in scale, per-rank local clipping produced multipliers that left the shards at norms 1.0000 vs 0.9383, i.e. two different factors, while a global norm (93.837) applies one factor everywhere. That also removes a risk the ADR's first draft accepted — no separate 'allreduce + slice' CPU path is needed, so the test and production paths are the same collective. Four tests; dropping the `/ world_size` turns the averaging one red with `averaged to [4.0, 4.0, 4.0]` instead of `[2.0, ...]`.
-### Added
 
 - **ADR-014 settles how ZeRO Stage-2 will be built: natively, not via DeepSpeed** (docs): ROADMAP §15.5 still lists "集成 DeepSpeed ZeRO (Stage 2/3)", and `AGENTS.md` §2.3 requires an ADR before crossing an architecture boundary, so the design is now recorded rather than implied. The ADR documents what Stage-1 actually is (a zero-dependency `ZeroOptimizer` that round-robins parameter ownership and all-gathers updated weights, with gradients averaged by DDP beforehand), names the five `TrainingEngine` seams (`engine.py:348,403,478,548,1228`), and decides: implement `ZeroStage2Optimizer` on `reduce_scatter_tensor` so each rank keeps only its owned gradients, **without** pulling in DeepSpeed. The trade-off is stated explicitly rather than glossed: this is *semantic* alignment with DeepSpeed, not checkpoint compatibility, so a reader expecting to load DeepSpeed artifacts is told up front they cannot. Stage-3 (parameter sharding + recompute) is scoped out to its own future ADR because it would have to intrude on `DecoderModel.forward` and the existing PP/TP paths.
 
 - **The ADR index had silently drifted; a test now keeps it complete** (docs): `docs/adr/README.md` stopped at ADR-012 — ADR-013 (multimodal encoder contract) had shipped without an entry, so a reader browsing the index never learned the newer decisions existed, and `mkdocs --strict` builds the pages either way. The index now lists 013 and 014, and `tests/test_adr_index_is_complete.py` enforces the invariant in both directions (every ADR file is listed; every listed ADR exists) with an anti-vacuity floor and a positive control, since a broken link regex would otherwise compare empty sets and pass. Removing 014 from the index turns it red naming the file. Same class as the marker-usage and extension-point-table tests already in the repo: the artefact and its advertisement disagree, and only the artefact works.
-### Added
 
 - **The OpenAI-compat blob-model suite left the SDK *client* link unverified, and now records why** (tests): `tests/serving/test_openai_sdk_compat.py` validates response bodies against the SDK's own pydantic models but deliberately avoids the SDK's HTTP client, because that client mis-parses test-server URLs here. The docstring gave one symptom; closing the gap showed the blocker is larger. Constructing `openai.OpenAI(...)` itself raises in this environment — `no_proxy` contains `[::1]`, which the SDK's `httpx2` parser reads as port `':1]'`, so instantiation fails before any request is made. Clearing `no_proxy`/`NO_PROXY`/`*_proxy` makes the real client work: measured against a live `llm serve` on a scratch port, non-streaming `chat.completions.create` returned `finish_reason='length'` with a correct `usage` block and `stream=True` yielded one chunk per token. So the client link does hold — recorded in the docstring rather than as a test, because such a test would have to delete the host's proxy configuration to run, which is a property of the machine and not of this codebase. An attempt to write it anyway (driving the real client through an ASGI transport) was **reverted**: the SDK speaks `httpx2` while the app is ASGI, `ASGITransport` is async-only, and no sync transport bridges the two, so the test would have depended on internals to work around the environment. Also verified the shipped `examples/openai_client_demo.py` end to end on a live server: non-streaming and streaming both return text.
 - **Speculative decoding's stop-sequence handling had no test** (generation): `speculative_generate` carries its own buffering/truncation logic for the `stop` parameter — a decoded chunk is appended to a buffer, matched as a suffix, only the text BEFORE the stop is yielded, and a non-matching buffer longer than the longest stop is flushed a character at a time. None of that branch was executed by any test: every existing stop test targeted the eager backend (`tests/generation/test_stop_sequences.py`, 6 cases) and the speculative suite only covered EOS halting. A wrong boundary there silently truncates a response or leaks part of the stop string into it. Five tests added using a duck-typed `_SequenceLogitsModel` that forces a predetermined token sequence (so the greedy path accepts everything and generation is deterministic instead of depending on a random tiny model's argmax): the stop is excluded from the output, a stop matching the first token yields an empty string, a non-matching stop does not truncate, the first of several stops wins, and text buffered before the boundary is not dropped. Measured: `src/llm/generation/speculative.py` goes from **73.16% to 90.91%** (31 -> 8 uncovered lines) and repo coverage from 86.06% to 86.25%. Making the stop text leak into the output (the classic off-by-boundary bug) turns two of them red. Writing them also caught two mistakes in the stub itself — a missing `eval()`/`parameters()` pair and an off-by-one in the position→token map — which is why the fixture feeds a fixed sequence rather than sampling.
@@ -1133,7 +987,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`POST /v1/completions` — the legacy OpenAI completions surface** (serving): the server exposed only the chat shape, so the official SDK's `client.completions.create`, LangChain's non-chat `OpenAI` wrapper, and prompt-template / eval-harness pipelines got a bare **404** from a server that generates text fine. The route is a thin adapter over the existing `ServingGenerationService` (no new generation path), and honours the documented OpenAI contract: `choices[].text` carries the **completion only** (the eager backend's `generate()` returns `prompt + completion`, so the echo is stripped — otherwise the prompt lands in the reported text and is counted as generated tokens); a **list** `prompt` yields one choice per prompt **in order** rather than one concatenated request; `finish_reason` is `length` on budget exhaustion and `stop` otherwise; `usage` numbers are real tokenizer counts. `object` is `text_completion` and ids are `cmpl-`-prefixed, matching what clients parse. Streaming emits OpenAI-shaped SSE frames plus the `[DONE]` sentinel, with the same per-chunk idle timeout as the chat route, and **refuses** a list prompt (one stream carries a single `index`, so interleaving would emit choice indices the client cannot rely on). It reuses the shared pre-stream validations, so an un-encodable prompt or an over-window `max_tokens` is a real 4xx instead of an in-band `Error:` chunk, and it is guarded by the same API key / inference semaphore as its siblings rather than becoming an anonymous bypass. `n` / `seed` / `stream_options` are **declared and refused** (422) instead of silently ignored (`n=1` is accepted — it is the OpenAI default and means "one completion"). 19 contract tests in `tests/serving/test_completions_endpoint.py` cover the response shape, prompt-echo strip, per-prompt choice ordering, batch usage sums, both `finish_reason` values, the SSE frames + list-prompt refusal, the three refused knobs, prompt validation bounds, the auth guard, and the 400/503 error mapping.
 - **`llm-migrate-ckpt` CLI** (P1 ecosystem integration, follow-up to ADR-006): closes the gap that the v2 split-layout checkpoint format (commit `4b9cf68`) opened — the `DeprecationWarning` that fires when the `CheckpointManager` loader auto-detects a v0.0.5-era legacy single-file `.pt` checkpoint told users to run `llm-migrate-ckpt <path>`, but the CLI didn't exist. New `src/llm/cli/migrate_ckpt.py` (typer-based, consistent with `llm-train`) exposes a single-command CLI: `llm-migrate-ckpt <path>` (or `<stem>` — the function appends `.pt` automatically) converts a legacy `.pt` to the v2 split trio at the same stem (`<stem>.safetensors` + `<stem>.meta.json` + `<stem>.extra_state.pt`), atomically (each sidecar writes to a `.tmp` then renames). Flags: `--in-place` deletes the legacy file after a successful conversion (off by default — preserves the legacy blob so the user can verify before deletion); `--verify` re-reads both layouts and round-trip-checks the model_state tensors (with a 1e-5 float-drift tolerance, since safetensors uses a different reduction order than pickle) and metadata fields (`epoch` / `loss` / `best_loss` / `model_config`); `--dry-run` prints the conversion plan without writing anything; `--overwrite` allows replacing an existing split-layout trio (off by default — the convert refuses to clobber an already-converted checkpoint). When `--verify` is passed AND a split layout already exists, the CLI skips the conversion step and verifies the existing trio (the "I converted yesterday, did anything drift?" workflow). The conversion logic lives in a public helper `convert_legacy_checkpoint_to_split(path, *, in_place=False, overwrite=False)` in `src/llm/training/core/checkpoint.py`, returning a dict of sidecar paths. A distinct `CheckpointMigrationError` exception type lets callers (CLI, tests) catch migration-specific failures without masking unrelated `RuntimeError`s. The CLI is wired into `[project.scripts]` in `pyproject.toml` so `uv sync` exposes `llm-migrate-ckpt` on `PATH`. 20 tests in `tests/training/test_migrate_ckpt.py` cover: conversion helper — three sidecars written, meta.json carries `format_version="2.0"` + epoch + loss + best_loss + model_config, extra_state sidecar carries optimizer + extra_state, model_state tensors round-trip through safetensors, `--in-place` deletes legacy, default keeps legacy, stem path is accepted, missing legacy raises `CheckpointMigrationError("not found")`, refuses when split layout already exists (the existing files are preserved untouched), `--overwrite` replaces stale sidecars, atomic writes leave no `.tmp` residue; CLI surface — `--help` exits 0, `--dry-run` writes nothing, happy path writes all three sidecars + keeps legacy, `--in-place` deletes legacy, `--verify` passes for a clean legacy blob, `--verify` exits 2 when meta.json is corrupted post-conversion, missing legacy exits 1, existing split layout without `--overwrite` exits 1, stem path is accepted. Full training suite (280 passed, +20 from this slice) + e2e suite (37 passed) green.
 
-### Changed
 
 - **The checkpoint implementation moved out of the training layer** (refactor, architecture): `training/core/checkpoint.py` was 1088 lines of two unrelated things — the v2 on-disk format (~604 lines: split layout read/write, legacy detection, atomic writes, migration) and `CheckpointManager` (~386 lines: retention, best-loss, epoch snapshots). Only the second is a training concern, yet `serving`, `runtime` and `cli` had to import the training stack just to read a checkpoint file, which is what kept their reverse dependencies alive. New `llm/checkpoint/` package: `format.py` (zero `llm.training` imports, verified by grep), `manager.py` (training-side, depends on `training.core.config` — correct direction), `errors.py`. `training/core/checkpoint.py` is now a 40-line shim re-exporting everything including `CheckpointConfig`, which it had implicitly exposed. Two tests patched private symbols through that module; both now patch the module owning the call site.
 
@@ -1170,27 +1023,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Kept the upstream `astral-sh/ty-pre-commit` hook and stopped it from rewriting `uv.lock` with `--frozen --no-config`** (tooling). The previous round's fix replaced it with a local hook; that threw away upstream's maintenance to work around a flag problem. Root cause was narrower than the workaround suggested: upstream's entry is **`uv check`** (not `ty check`), and `uv check` **syncs the environment first**, so the sync re-locked `uv.lock` against whatever index the user's `uv.toml` names — flipping all 286 `registry` URLs from `pypi.org` to the mirror and undoing the state CI requires. `uv check` accepts `--frozen` (no re-lock) and `--no-config` (judge the lock against the same index CI uses), and with both the hook passes while leaving `uv.lock` byte-identical. Verified: `prek run --all-files` passes all **12** hooks with `uv.lock` unchanged, and the guard test now asserts both flags are present — removing them turns it red with the reason. The version-drift test covers `ty` again now that it carries a `rev` again.
 
-### Fixed
 
-### Fixed
 
-### Fixed
 
-### Fixed
 
-### Fixed
 
-### Fixed
 
-### Fixed
 
-### Fixed
 
-### Fixed
 
-### Fixed
 
-### Fixed
 
 - **`training.weight_decay` accepted a negative or infinite value** (bug, training): the field was unconstrained and reaches `torch.optim.AdamW` through three tasks (`lm_task`, `regression_task`, `reward_task`). Two values got past the config and behaved differently, and neither named the field: a NEGATIVE value made torch raise `ValueError: Invalid weight_decay value: -0.1` from inside the optimizer constructor, i.e. after the model was already built, while `inf` is ACCEPTED by torch and turns every weight into `-inf` on the first step — measured on a two-element parameter with an all-zero gradient (pure decay): `[1.0, 2.0]` -> `[-inf, -inf]`. The field is now `ge=0` and finite, matching `training.lr`'s existing `allow_inf_nan=False`; 0 stays legal as the documented "no decay" setting. Ten tests cover it: two rejected negatives, three rejected non-finite values, four accepted non-negatives, and one test driving the real `AdamW` to show the infinite value poisoning the weights while recording that torch rejects the negative one itself — later and anonymously. Reverting the bounds turns all five rejection tests red with `DID NOT RAISE ValidationError`.
 - **`gae_lambda` / `gamma` could make the GAE advantages diverge** (bug, RLHF): neither was constrained, and `_gae_advantages` computes the recurrence `A_t = delta_t + c * A_{t+1}` with `c = gamma * gae_lambda` (documented at the function). The pair is only stable while `|c| <= 1`, so an out-of-range YAML made the advantages grow geometrically with the response length. Measured with a unit reward and zero value estimates: `gae_lambda=1.5` gave `max|adv| = 7.6` at 6 tokens, `1.2e11` at 64, and `inf` at 256 — a length the shipped configs use — while `gamma=2.0` gave `32.0` at 6 tokens (exactly `c^(n-1)`), and a negative `gamma` alternated the sign of every advantage. Both are now `[0, 1]` and finite. `c == 0` is a documented degenerate case (`A_t = delta_t`) that the function short-circuits, so 0 stays legal for both — which is why the bounds are `[0, 1]` rather than `(0, 1]`. 23 tests cover it: values above 1, negatives and non-finite rejected for both fields, 0/0.5/0.95/1 accepted, and one test calling the real `_gae_advantages` at both ends of the accepted range — `c=1` keeps a constant advantage of the reward, `gae_lambda=1.5` runs away, and `c=0` short-circuits to `delta_t`.
@@ -1484,7 +1326,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   mutated and the output is bit-identical to before (verified across 3,000
   randomized 1-D / 2-D / 3-D configs).
 
-### Changed
 
 - **2026 Q2 architecture convergence** (Phases 1–4, Waves 1–3, P2 cleanup):
     - Unified `runtime.Registry` for all component registries; removed legacy `ComponentRegistry`
@@ -1519,7 +1360,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     - Preserved educational NumPy implementations for learning
     - Added comprehensive test coverage for demo functionality
 
-### Fixed
 
 - **CI docs job nav check repaired** (CI hygiene): the "Check for broken
   internal links" step in the `docs` job never ran successfully — plain
