@@ -16,6 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **NaN and infinity also passed the training-side numeric guards, with the same root cause** (training). Both checks were `value <= 0` comparisons, and `nan <= 0` is False, so each bad value skipped both the guard and the early return meant to handle its legitimate zero case:
+
+  - `DistillationLoss(temperature=nan)` was accepted and — measured — returned a **NaN loss**, so the training step built on it accumulates NaN gradients with nothing pointing back at the temperature. `inf` divides the student and teacher logits to zero and produced NaN here too.
+  - `ZeroStage2Optimizer.clip_gradients_globally(max_norm=nan)` skipped the documented `<= 0` "no clip" return (because `nan <= 0` is False) and then failed `scale < 1.0` for the same reason, so the gradients came back **unclipped while the caller believed clipping was on**. Measured: `max_norm=1e-8` clips, `max_norm=nan` does not.
+
+  Both now reject a non-finite value with a message naming the parameter; `alpha` needs no new guard because the chained comparison `0.0 <= nan <= 1.0` is already False, and a test pins that so a later rewrite into two separate comparisons cannot reopen it.
+
 - **NaN and infinity passed every float guard in the sampler, because no comparison with NaN is true** (generation). The checks were all of the form `temperature <= 0`, `top_p <= 0`, `frequency_penalty == 0.0`, `repetition_penalty != 1.0 and ... <= 0` — each False for NaN, so NaN went straight through the guard, skipped the early return, and was written into the logits. Measured effects, one per entry point: `temperature=nan` died inside `torch.multinomial` with "probability tensor contains either `inf`, `nan` or element < 0", a message naming neither temperature nor sampling; `temperature=inf` divided every logit to 0 and returned an arbitrary token with **no error at all**; `top_p=nan` left all 100 of 100 tokens reachable, identical to `top_p=1.0`, so a caller who asked for nucleus sampling silently got none; and each of the three penalty helpers turned 3 of 20 logits into NaN, after which the softmax yields a NaN distribution. `apply_logit_bias` accepted `inf` too, where nothing downstream can repair it.
 
   All of them now reject a non-finite value with a message naming the parameter. The guard is `math.isfinite`, not a range check, so the documented `logit_bias: -100` still works.
