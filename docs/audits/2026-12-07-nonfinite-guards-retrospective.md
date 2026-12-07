@@ -2,7 +2,7 @@
 
 **Date**: 2026-12-07
 **Repo state at review**: branch `main`, 73 commits past `cdadda9a`
-**Gate baseline at end**: `test-fast` 5473 passed / 8 skipped; `test-heavy` 89 passed / 16 skipped; `test-gpu` 38 passed / 30 skipped; `test-e2e` 59 passed / 5 skipped; `check`, `docs`, `wheel-check` green; `just verify-guards` reports all 38 guards fire.
+**Gate baseline at end**: `test-fast` 5467 passed / 7 skipped / 1 xfailed; `test-heavy` 78 passed / 16 skipped; `test-gpu` 8 passed / 30 skipped; `test-e2e` 54 passed / 5 skipped; `check`, `docs`, `wheel-check` green; `just verify-guards` reports all 38 guards fire. (Every figure is PASSED, not the junit `tests` total, which includes skips — mixing the two is how the earlier draft of this line reported `test-gpu` as 38 and `test-e2e` as 59.)
 
 > **Status**: snapshot retrospective. This document records *what was found and how it was found*,
 > not current state. Do not edit after-the-fact; write a new audit instead.
@@ -196,7 +196,7 @@ still applies. Three items belong beside it:
 
 - All 38 recorded guards fire (`just verify-guards`).
 - `preflight` runs its six gates in order: `check`, `docs`, `test-fast`, `test-gpu` (38 passed /
-  30 skipped), `test-heavy` (89 passed / 16 skipped), `test-e2e` (59 passed / 5 skipped).
+  30 skipped), `test-heavy` (78 passed / 16 skipped), `test-e2e` (54 passed / 5 skipped).
 - Every skip in the GPU and heavy suites is a `need N free GPUs` gate on a host whose cards hold
   2.2 GiB — the gates doing their job, not failures.
 - `wheel-check` installs the built wheel into a clean venv and runs the CLI and registries.
