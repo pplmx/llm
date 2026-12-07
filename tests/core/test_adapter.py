@@ -378,6 +378,35 @@ class TestDisableEnableAdapter:
                 assert torch.allclose(m.up.weight, torch.zeros_like(m.up.weight))
                 assert torch.allclose(m.up.bias, torch.zeros_like(m.up.bias))
 
+    def test_disabling_twice_does_not_lose_the_snapshot(self):
+        """A second disable must not snapshot the zeros it just wrote.
+
+        Measured before the fix: with a non-zero up-projection, disable -> disable
+        -> enable left the weight at 0 instead of 0.7, so the trained adapter was
+        lost with no error. Unconditionally re-snapshotting overwrote the saved
+        copy with the zeros written by the first call. This is reachable whenever
+        a caller nests disable scopes, or disables something already disabled.
+        """
+        torch.manual_seed(0)
+        model = _ToyModel()
+        apply_adapter(model, bottleneck_dim=4, target_modules=["q_proj"])
+        with torch.no_grad():
+            for m in model.modules():
+                if isinstance(m, AdapterLinear):
+                    m.up.weight.fill_(0.7)
+                    m.up.bias.fill_(0.1)
+
+        disable_adapter(model)
+        disable_adapter(model)
+        enable_adapter(model)
+
+        for m in model.modules():
+            if isinstance(m, AdapterLinear):
+                assert torch.allclose(m.up.weight, torch.full_like(m.up.weight, 0.7)), (
+                    "the up-projection lost its trained value across a double disable"
+                )
+                assert torch.allclose(m.up.bias, torch.full_like(m.up.bias, 0.1))
+
     def test_enable_restores_snapshot(self):
         torch.manual_seed(0)
         model = _ToyModel()

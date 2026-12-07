@@ -250,8 +250,16 @@ def disable_adapter(model: nn.Module) -> None:
     """
     for module in model.modules():
         if isinstance(module, AdapterLinear):
-            module._original_up_weight = module.up.weight.detach().clone()
-            module._original_up_bias = module.up.bias.detach().clone()
+            # Only snapshot on the FIRST disable. Snapshotting unconditionally
+            # overwrites the saved weights with the zeros written by the previous
+            # call, so a second disable -- which happens whenever a caller nests
+            # scopes, or disables something already disabled -- makes
+            # `enable_adapter` restore zeros and loses the trained weights with no
+            # error. Measured with a non-zero up-projection: after disable,
+            # disable, enable the weight stayed 0 instead of coming back.
+            if not hasattr(module, "_original_up_weight"):
+                module._original_up_weight = module.up.weight.detach().clone()
+                module._original_up_bias = module.up.bias.detach().clone()
             with torch.no_grad():
                 module.up.weight.zero_()
                 module.up.bias.zero_()
