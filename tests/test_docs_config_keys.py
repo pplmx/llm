@@ -881,3 +881,30 @@ def test_every_audit_is_linked_from_the_audits_index():
 
     missing = [name for name in audits if name not in index]
     assert not missing, f"docs/audits/README.md does not link: {missing}"
+
+
+#: Audits that are deliberately NOT in the agent-facing decision index.
+#: The 2026-07 due diligence states in its own status line that it is archival --
+#: its Tier 1 items became GitHub issues and the rest moved into ROADMAP.md -- so
+#: pointing an agent there as current guidance would send it to a superseded plan.
+_ARCHIVAL_AUDITS = {"2026-07-12-technical-due-diligence.md"}
+
+
+def test_every_current_audit_is_linked_from_the_decision_index():
+    """``AGENTS.md`` section 1 is the list an agent reads before working.
+
+    The audits index (previous test) covers the directory; this covers the other
+    entry point. Both were missed in turn: the first retrospective was added to
+    AGENTS.md a round after it was written, and the second was added to the audits
+    README a round after it was written, with neither check noticing the gap.
+    """
+    agents = (_DOCS.parent / "AGENTS.md").read_text(encoding="utf-8")
+    audits_dir = _DOCS / "audits"
+
+    current = sorted(
+        p.name for p in audits_dir.glob("*.md") if p.name != "README.md" and p.name not in _ARCHIVAL_AUDITS
+    )
+    assert current, "no current audits found, so the scan is broken"
+
+    missing = [name for name in current if name not in agents]
+    assert not missing, f"AGENTS.md section 1 does not link: {missing}"
