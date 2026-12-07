@@ -377,3 +377,26 @@ def test_the_documented_marker_selection_matches_the_justfile() -> None:
     assert "--doctest-modules" in doc_recipe.group(1), (
         "test-doc without --doctest-modules is just pytest, so it would duplicate `test`"
     )
+
+
+def test_preflight_runs_the_gates_in_the_documented_order() -> None:
+    """The recipe's step list and the docs must name the same gates, in order.
+
+    `preflight` is the one-command gate, so its coverage is what a contributor
+    actually verifies. A step silently dropped from it -- or a doc claiming one
+    that the recipe does not run -- would go unnoticed, because the run still ends
+    with "preflight passed".
+    """
+    body = JUSTFILE.read_text(encoding="utf-8")
+    recipe = re.search(r"^preflight:\n((?:[ \t].*\n|\n)*)", body, re.MULTILINE)
+    assert recipe is not None, "the preflight recipe is missing"
+    # The enumerated step markers ("1/6 check", "2/6 docs", ...) are the contract.
+    steps = re.findall(r'^\s*echo ">>> \d+/\d+ ([a-z0-9-]+)', recipe.group(1), re.MULTILINE)
+    assert steps, "preflight no longer announces numbered steps"
+    assert steps == ["check", "docs", "test-fast", "test-gpu", "test-heavy", "test-e2e"], steps
+
+    doc = (REPO_ROOT / "docs" / "development" / "test-architecture.md").read_text(encoding="utf-8")
+    documented = re.search(r"\| `preflight`\s*\|([^|]+)\|", doc)
+    assert documented is not None, "the gate table no longer describes preflight"
+    for gate in steps:
+        assert gate in documented.group(1), f"the doc's preflight row omits {gate}"
