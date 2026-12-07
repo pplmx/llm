@@ -376,6 +376,14 @@ GUARDS: tuple[Guard, ...] = (
         broken="        if False:",
         test="tests/training/distributed/test_zero_optimizer.py",
     ),
+    # --- a second disable must not overwrite the saved weights with zeros -----
+    Guard(
+        name="disable-adapter-idempotent",
+        source="src/llm/core/adapter.py",
+        fixed='            if not hasattr(module, "_original_up_weight"):',
+        broken="            if True:",
+        test="tests/core/test_adapter.py",
+    ),
 )
 
 
