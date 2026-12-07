@@ -863,3 +863,21 @@ def test_the_documented_gate_table_lists_the_gates_that_are_easy_to_miss():
         assert f"`{recipe}`" in doc, (
             f"the gate matrix does not mention `just {recipe}`, which is not implied by any marker-based suite"
         )
+
+
+def test_every_audit_is_linked_from_the_audits_index():
+    """A dated audit absent from ``docs/audits/README.md`` has no route in.
+
+    This happened twice before the check existed: both retrospectives were written,
+    committed and reachable only by browsing the directory. The index is the entry
+    point for that tree (the tree itself is excluded from the published site), so a
+    missing row is the same failure the ADRs had before they were added to the nav.
+    """
+    audits_dir = _DOCS / "audits"
+    index = (audits_dir / "README.md").read_text(encoding="utf-8")
+
+    audits = sorted(p.name for p in audits_dir.glob("*.md") if p.name != "README.md")
+    assert audits, "no dated audits found, so the scan is broken"
+
+    missing = [name for name in audits if name not in index]
+    assert not missing, f"docs/audits/README.md does not link: {missing}"
