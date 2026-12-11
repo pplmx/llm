@@ -32,6 +32,17 @@ class BlockAllocator:
         # Reference counts for copy-on-write
         self.ref_counts: dict[int, int] = {}
 
+        # Pins keep a block allocated without taking a sequence reference.
+        # The prefix cache pins the physical blocks an entry points at: the
+        # cached K/V must stay readable even when every sequence that
+        # referenced it has COW'd away or been freed. Pins are deliberately
+        # NOT part of ``ref_counts``: a pinned
+        # block must not look "shared" to the owner, otherwise every owner
+        # would copy-on-write its own decode block just because a prefix
+        # entry exists (the COW spiral the prefix cache implementation
+        # avoids).
+        self.pin_counts: dict[int, int] = {}
+
     @property
     def num_free_blocks(self) -> int:
         """Number of available blocks."""
@@ -86,7 +97,7 @@ class BlockAllocator:
         Free a block (decrement reference count).
 
         The block is only returned to the free list when its
-        reference count reaches zero.
+        reference count reaches zero AND it is not pinned.
 
         Args:
             block_id: Block index to free.
@@ -98,7 +109,8 @@ class BlockAllocator:
 
         if self.ref_counts[block_id] == 0:
             del self.ref_counts[block_id]
-            self.free_blocks.append(block_id)
+            if block_id not in self.pin_counts:
+                self.free_blocks.append(block_id)
 
     def free_all(self, block_ids: list[int]) -> None:
         """Free multiple blocks."""
@@ -117,18 +129,57 @@ class BlockAllocator:
         Returns:
             Same block_id (sharing the physical block).
         """
-        if block_id not in self.ref_counts:
+        if not self.is_allocated(block_id):
             raise ValueError(f"Block {block_id} is not allocated")
 
-        self.ref_counts[block_id] += 1
+        # A pinned-but-unreferenced block (its last sequence COW'd away or was
+        # freed while the prefix cache still holds it) gets its first
+        # reference here; it is still allocated and its content is valid.
+        self.ref_counts[block_id] = self.ref_counts.get(block_id, 0) + 1
         return block_id
 
     def get_ref_count(self, block_id: int) -> int:
         """Get the reference count of a block."""
         return self.ref_counts.get(block_id, 0)
 
+    def get_pin_count(self, block_id: int) -> int:
+        """Get the number of pins holding a block allocated."""
+        return self.pin_counts.get(block_id, 0)
+
+    def is_allocated(self, block_id: int) -> bool:
+        """Whether a block is allocated, either referenced or pinned."""
+        return block_id in self.ref_counts or block_id in self.pin_counts
+
+    def pin(self, block_id: int) -> None:
+        """Keep an allocated block alive independently of sequence references.
+
+        Used by the prefix cache. A pin neither allocates a block nor makes
+        it look shared; it only prevents the block from returning to the free
+        list when its last sequence reference goes away.
+        """
+        if not self.is_allocated(block_id):
+            raise ValueError(f"Block {block_id} is not allocated")
+        self.pin_counts[block_id] = self.pin_counts.get(block_id, 0) + 1
+
+    def unpin(self, block_id: int) -> None:
+        """Drop one pin; free the block if no reference or pin remains."""
+        pins = self.pin_counts.get(block_id, 0)
+        if pins == 0:
+            raise ValueError(f"Block {block_id} is not pinned")
+        if pins > 1:
+            self.pin_counts[block_id] = pins - 1
+            return
+        del self.pin_counts[block_id]
+        if self.ref_counts.get(block_id, 0) == 0:
+            self.free_blocks.append(block_id)
+
     def is_shared(self, block_id: int) -> bool:
-        """Check if a block is shared (ref_count > 1)."""
+        """Check if a block is shared by sequence references (ref_count > 1).
+
+        Pins are intentionally excluded: a pinned block with one sequence
+        reference is not shared, so that sequence may write past the cached
+        prefix without a copy-on-write.
+        """
         return self.get_ref_count(block_id) > 1
 
     def copy_on_write(self, block_id: int) -> int:
@@ -154,7 +205,8 @@ class BlockAllocator:
         self.ref_counts[block_id] -= 1
         if self.ref_counts[block_id] == 0:
             del self.ref_counts[block_id]
-            self.free_blocks.append(block_id)
+            if block_id not in self.pin_counts:
+                self.free_blocks.append(block_id)
 
         return new_block_id
 
@@ -162,10 +214,12 @@ class BlockAllocator:
         """Reset allocator to initial state."""
         self.free_blocks = deque(range(self.num_blocks))
         self.ref_counts.clear()
+        self.pin_counts.clear()
 
     def __repr__(self) -> str:
         return (
             f"BlockAllocator(num_blocks={self.num_blocks}, "
             f"free={self.num_free_blocks}, "
-            f"allocated={self.num_allocated_blocks})"
+            f"allocated={self.num_allocated_blocks}, "
+            f"pinned={len(self.pin_counts)})"
         )

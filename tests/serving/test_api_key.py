@@ -93,6 +93,17 @@ class TestIsLoopback:
     def test_non_loopback_hosts(self, host):
         assert api.is_loopback(host) is False
 
+    @pytest.mark.parametrize("host", ["127.attacker.example", "127.0.0.1.example.com", "127."])
+    def test_127_prefixed_hostnames_are_not_loopback(self, host):
+        """A DNS name is not an IP; the bind host is resolved by the server."""
+        assert api.is_loopback(host) is False
+
+    def test_safe_bind_rejects_a_127_prefixed_hostname_without_key(self):
+        from llm.serving.auth import assert_safe_bind
+
+        with pytest.raises(RuntimeError, match="LLM_SERVING_API_KEY"):
+            assert_safe_bind("127.attacker.example", None)
+
 
 def test_main_refuses_non_loopback_without_api_key():
     """``main()`` must refuse to start when host is non-loopback and no api_key."""

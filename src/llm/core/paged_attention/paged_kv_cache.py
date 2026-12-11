@@ -18,7 +18,7 @@ class PrefixCache:
         self.max_prefixes = max_prefixes
         self.cache: OrderedDict[str, list[int]] = OrderedDict()
 
-    def add(self, prefix_hash: str, block_ids: list[int]) -> None:
+    def add(self, prefix_hash: str, block_ids: list[int]) -> str | None:
         """Add prefix blocks to cache, evicting the LRU entry when full.
 
         Re-registering an EXISTING hash must not evict anything: it replaces a
@@ -28,12 +28,19 @@ class PrefixCache:
         update — with two sequences sharing a prompt (the common case), the
         second registration silently dropped a *different* prefix and shrank the
         cache below ``max_prefixes``.
+
+        Returns the evicted hash, if any. The caller (``PagedKVCache``) owns
+        the pins on the stored block ids and must release the evicted entry's
+        pin; an LRU eviction that only dropped the dict entry would leak the
+        physical blocks forever.
         """
+        evicted: str | None = None
         if prefix_hash not in self.cache and len(self.cache) >= self.max_prefixes:
-            self.cache.popitem(last=False)
+            evicted, _ = self.cache.popitem(last=False)
 
         self.cache[prefix_hash] = block_ids
         self.cache.move_to_end(prefix_hash)
+        return evicted
 
     def get(self, prefix_hash: str) -> list[int] | None:
         """Get cached block IDs for prefix."""
@@ -95,6 +102,21 @@ class PagedKVCache:
         # LRU-evicted (or overwritten by another sequence registering the same
         # prompt) must not steal a live entry registered by someone else.
         self._hash_to_owner: dict[str, int] = {}
+        # Prefix hash -> physically pinned block ids. The cache entry stores a
+        # snapshot of the owner's block ids; nothing kept those blocks
+        # allocated once the owner COW'd its boundary block and the replayer
+        # freed its copy (the block then returned to the free list while the
+        # entry still named it). The next replay forked a freed id, raised
+        # ``ValueError`` after already forking the earlier blocks, and left
+        # the refcounts inflated. Pins make the entry's blocks outlive every
+        # sequence reference; they are released on free, LRU eviction and
+        # re-registration with a different block table.
+        self._pinned_prefix_blocks: dict[str, list[int]] = {}
+        # seq_id -> token count of the current step's layer-0 update. Later
+        # layers in the same forward must write the same S; a mismatch used to
+        # derive the start offset from ``num_tokens - num_new_tokens`` and write
+        # the shorter layer at the wrong positions (silent K/V corruption).
+        self._layer_step_tokens: dict[int, int] = {}
 
     def __repr__(self) -> str:
         """Debug-friendly summary including live block/prefix occupancy.
@@ -140,9 +162,29 @@ class PagedKVCache:
         if not self.enable_prefix_cache or self.prefix_cache is None:
             return
         prefix_hash = self._hash_tokens(prefix_tokens)
+        block_ids = list(block_ids)
         prev_hash = self._seq_to_hash.pop(seq_id, None)
         if prev_hash is not None and prev_hash != prefix_hash:
-            self.prefix_cache.remove(prev_hash)
+            self._drop_prefix(prev_hash)
+
+        # Pin the entry's physical blocks. Only a live sequence has blocks to
+        # pin: some unit tests register ids directly on a fresh cache without
+        # allocating them, and pinning those would reject a synthetic
+        # construction rather than a production one. On the engine path
+        # ``seq_id`` always exists here (the prefill created it) and every id
+        # must be allocated — a dangling id is a cache bug and must fail
+        # before the entry is stored.
+        if seq_id in self.block_manager.sequences:
+            self.block_manager.validate_blocks_allocated(block_ids)
+            existing_pins = self._pinned_prefix_blocks.get(prefix_hash)
+            if existing_pins is None:
+                self._pin_prefix_blocks(prefix_hash, block_ids)
+            elif existing_pins != block_ids:
+                # A later owner re-registered the same prompt from different
+                # physical blocks. Move the pin to the new table; leaving the
+                # old blocks pinned would leak them for the cache lifetime.
+                self._unpin_prefix_blocks(prefix_hash)
+                self._pin_prefix_blocks(prefix_hash, block_ids)
         # Snapshot, don't alias: the caller (the engine) passes the sequence's
         # LIVE block table, and the prefix must describe only the PREFIX's
         # blocks. Storing the list by reference would let the owner's later
@@ -150,7 +192,10 @@ class PagedKVCache:
         # decode blocks; a subsequent hit would then fork the owner's WHOLE
         # decode table, pinning those blocks and forcing the owner into a
         # copy-on-write spiral on every decode step (follow-up).
-        self.prefix_cache.add(prefix_hash, list(block_ids))
+        evicted = self.prefix_cache.add(prefix_hash, block_ids)
+        if evicted is not None and evicted != prefix_hash:
+            self._unpin_prefix_blocks(evicted)
+            self._hash_to_owner.pop(evicted, None)
         self._seq_to_hash[seq_id] = prefix_hash
         # The LAST registrar of a hash is the entry's owner (a fresh prefill
         # that re-encountered an LRU-evicted prompt re-registers its own
@@ -160,6 +205,28 @@ class PagedKVCache:
         # drops the entry but not this map); keeps it bounded by max_prefixes.
         for stale in [k for k in self._hash_to_owner if k not in self.prefix_cache.cache]:
             del self._hash_to_owner[stale]
+
+    def _pin_prefix_blocks(self, prefix_hash: str, block_ids: list[int]) -> None:
+        """Pin a prefix entry's blocks on every layer and record them."""
+        self.block_manager.pin_blocks(block_ids)
+        self._pinned_prefix_blocks[prefix_hash] = list(block_ids)
+
+    def _unpin_prefix_blocks(self, prefix_hash: str) -> None:
+        """Release the pins for ``prefix_hash`` (no-op when it has none)."""
+        block_ids = self._pinned_prefix_blocks.pop(prefix_hash, None)
+        if block_ids is None:
+            return
+        self.block_manager.unpin_blocks(block_ids)
+
+    def _drop_prefix(self, prefix_hash: str) -> None:
+        """Remove an entry and release its pins and owner bookkeeping."""
+        self._unpin_prefix_blocks(prefix_hash)
+        if self.prefix_cache is not None:
+            self.prefix_cache.remove(prefix_hash)
+        self._hash_to_owner.pop(prefix_hash, None)
+        for seq_id, mapped_hash in list(self._seq_to_hash.items()):
+            if mapped_hash == prefix_hash:
+                del self._seq_to_hash[seq_id]
 
     def try_get_prefix_blocks(self, prefix_tokens: list[int]) -> list[int] | None:
         """Try to get cached prefix blocks."""
@@ -217,6 +284,26 @@ class PagedKVCache:
             (extension).
         """
         num_new_tokens = k_new.shape[1]
+        # Validate the per-row contract BEFORE allocating/extending anything.
+        # ``update`` writes one row per ``seq_id``; a multi-row tensor used to
+        # broadcast into the cache and only fail afterwards, leaving the block
+        # table/token count advanced with no matching K/V.
+        if k_new.shape[0] != 1 or v_new.shape[0] != 1:
+            raise ValueError(
+                "PagedKVCache.update expects exactly one row per seq_id; "
+                f"got k_new batch={k_new.shape[0]}, v_new batch={v_new.shape[0]}"
+            )
+        if k_new.shape != v_new.shape:
+            raise ValueError(
+                f"k_new and v_new must have the same shape, got {tuple(k_new.shape)} and {tuple(v_new.shape)}"
+            )
+        if layer_idx != 0:
+            expected_tokens = self._layer_step_tokens.get(seq_id)
+            if expected_tokens is not None and expected_tokens != num_new_tokens:
+                raise ValueError(
+                    f"layer {layer_idx} writes {num_new_tokens} tokens for seq {seq_id}, "
+                    f"but layer 0 wrote {expected_tokens} in this step"
+                )
         k_transposed = k_new.transpose(1, 2)
         v_transposed = v_new.transpose(1, 2)
 
@@ -260,16 +347,34 @@ class PagedKVCache:
         # (and the model's attention) still reads. Later
         # layers read the remapped table fresh from the manager, so they
         # land in the private block without re-running the COW.
-        for i in range(num_new_tokens):
-            global_pos = start_token_offset + i
-            block_idx = global_pos // self.block_size
-            in_block_offset = global_pos % self.block_size
+        # Write one contiguous slice per touched block instead of one slice per
+        # token. Prefill writes hundreds of tokens per row; the old per-token
+        # Python loop dominated prompt processing (measured in the engine
+        # benchmark: a 32x256-token prefill step was ~600 ms, almost all of it
+        # this loop and the per-row calls around it), while the tensor writes
+        # themselves are cheap. COW still runs once per block, before its slice.
+        update_start = start_token_offset
+        update_end = update_start + num_new_tokens
+        first_block = update_start // self.block_size
+        last_block = (update_end - 1) // self.block_size
+        for block_idx in range(first_block, last_block + 1):
+            block_start = block_idx * self.block_size
+            in_block_start = max(update_start, block_start) - block_start
+            token_start = max(update_start, block_start) - update_start
+            token_end = min(update_end, block_start + self.block_size) - update_start
             block_id = block_table[block_idx]
             if layer_idx == 0:
                 block_id = self._copy_on_write_if_shared(block_id, block_table, block_idx)
-            self.k_cache[layer_idx, block_id, :, in_block_offset, :] = k_transposed[:, :, i, :]
-            self.v_cache[layer_idx, block_id, :, in_block_offset, :] = v_transposed[:, :, i, :]
+            count = token_end - token_start
+            self.k_cache[layer_idx, block_id, :, in_block_start : in_block_start + count, :] = k_transposed[
+                :, :, token_start:token_end, :
+            ]
+            self.v_cache[layer_idx, block_id, :, in_block_start : in_block_start + count, :] = v_transposed[
+                :, :, token_start:token_end, :
+            ]
 
+        if layer_idx == 0:
+            self._layer_step_tokens[seq_id] = num_new_tokens
         return block_table
 
     def _copy_on_write_if_shared(self, block_id: int, block_table: list[int], block_idx: int) -> int:
@@ -383,6 +488,14 @@ class PagedKVCache:
             # the same prompt, must not evict a live entry owned by another
             # still-running sequence (cross-owner theft).
             if prefix_hash is not None and self._hash_to_owner.get(prefix_hash) == seq_id:
+                # Unpin BEFORE the sequence's own references are released:
+                # unpinning is what turns "referenced + pinned" into either
+                # "still referenced" or "free". The reverse order also works
+                # but would briefly leave the block pinned with zero
+                # references, which is harder to reason about in a leak
+                # check.
+                self._unpin_prefix_blocks(prefix_hash)
                 self.prefix_cache.remove(prefix_hash)
                 self._hash_to_owner.pop(prefix_hash, None)
+        self._layer_step_tokens.pop(seq_id, None)
         self.block_manager.free_sequence(seq_id)

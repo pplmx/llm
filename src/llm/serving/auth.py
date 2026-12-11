@@ -13,6 +13,7 @@ is preserved.
 from __future__ import annotations
 
 import hmac
+import ipaddress
 
 from fastapi import Security
 from fastapi.security.api_key import APIKeyHeader
@@ -61,14 +62,25 @@ async def get_api_key(
 
 
 def is_loopback(host: str) -> bool:
-    """Return True if ``host`` is a loopback address.
+    """Return True if ``host`` is a loopback IP literal (or ``localhost``).
 
-    Covers ``127.0.0.0/8`` and ``::1``. Anything else (``0.0.0.0``, ``*``,
-    LAN IPs, public hostnames) is treated as non-loopback.
+    The previous ``host.startswith("127.")`` accepted any DNS name beginning
+    with ``127.`` (for example ``127.attacker.example``). The bind host is
+    resolved by the server, so such a name could turn the "anonymous only on
+    loopback" guard into an anonymous public bind. Parse the value as an IP
+    address instead; non-literals are not trusted as loopback. Bracketed
+    IPv6 (``[::1]``) and IPv4-mapped IPv6 (``::ffff:127.0.0.1``) are handled.
     """
-    if host in ("127.0.0.1", "localhost", "::1"):
+    if host == "localhost":
         return True
-    return bool(host.startswith("127."))
+    candidate = host[1:-1] if host.startswith("[") and host.endswith("]") else host
+    try:
+        address = ipaddress.ip_address(candidate)
+    except ValueError:
+        return False
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+        return address.ipv4_mapped.is_loopback
+    return address.is_loopback
 
 
 #: Substrings that mark a value as an un-replaced template placeholder.

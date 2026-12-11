@@ -38,7 +38,6 @@ import math
 from collections.abc import Generator
 from contextlib import contextmanager
 from types import TracebackType
-from typing import Protocol
 
 from prometheus_client import REGISTRY, CollectorRegistry, Counter, Gauge, Histogram
 
@@ -47,12 +46,6 @@ from prometheus_client import REGISTRY, CollectorRegistry, Counter, Gauge, Histo
 _TOKEN_BUCKETS = (16.0, 64.0, 256.0, 1024.0, 4096.0)
 # ``llm_request_duration_seconds`` spans sub-50ms p50 up to 30s tail.
 _DURATION_BUCKETS = (0.05, 0.25, 1.0, 5.0, 30.0)
-
-
-class _StatusTimer(Protocol):
-    """Minimal timer protocol returned by :meth:`ServingMetrics.request_timer`."""
-
-    def set_status(self, status: int) -> None: ...
 
 
 class _RequestTimer:

@@ -233,7 +233,19 @@ class BlockManager:
                 f"{num_tokens} prefix tokens need {self._tokens_to_blocks(num_tokens)} blocks "
                 f"but the cached table has {len(prefix_block_ids)}"
             )
+        if len(set(prefix_block_ids)) != len(prefix_block_ids):
+            raise ValueError(f"prefix_block_ids contains duplicates: {prefix_block_ids}")
 
+        # Validate EVERY block on EVERY layer before mutating anything. The
+        # previous code forked layer by layer and raised on the first missing
+        # block, leaving the already-forked layers and blocks with inflated
+        # refcounts — a leaked, permanently-shared prefix fragment. A
+        # dangling id is a cache bug, but it must fail without corrupting the
+        # allocator's accounting.
+        for allocator in self.allocators:
+            for block_id in prefix_block_ids:
+                if not allocator.is_allocated(block_id):
+                    raise ValueError(f"Block {block_id} is not allocated")
         for allocator in self.allocators:
             for block_id in prefix_block_ids:
                 allocator.fork(block_id)
@@ -252,6 +264,35 @@ class BlockManager:
         the layer-0 refcount is authoritative.
         """
         return self.allocators[0].is_shared(block_id)
+
+    def validate_blocks_allocated(self, block_ids: list[int]) -> None:
+        """Raise ``ValueError`` unless every id is allocated on every layer.
+
+        Used before pinning a prefix entry: an entry may only describe blocks
+        that can still be read. Validation happens before any mutation so a
+        bad cache entry cannot leave half the layers pinned.
+        """
+        for allocator in self.allocators:
+            for block_id in block_ids:
+                if not allocator.is_allocated(block_id):
+                    raise ValueError(f"Block {block_id} is not allocated")
+
+    def pin_blocks(self, block_ids: list[int]) -> None:
+        """Pin blocks on every layer so a prefix entry cannot be freed under it."""
+        self.validate_blocks_allocated(block_ids)
+        for allocator in self.allocators:
+            for block_id in block_ids:
+                allocator.pin(block_id)
+
+    def unpin_blocks(self, block_ids: list[int]) -> None:
+        """Drop one pin per block on every layer, freeing unreferenced blocks."""
+        for allocator in self.allocators:
+            for block_id in block_ids:
+                if allocator.get_pin_count(block_id) == 0:
+                    raise ValueError(f"Block {block_id} is not pinned")
+        for allocator in self.allocators:
+            for block_id in block_ids:
+                allocator.unpin(block_id)
 
     def cow_block(self, block_id: int) -> int:
         """Copy-on-write a logical block across every layer allocator.

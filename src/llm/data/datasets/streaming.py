@@ -118,6 +118,13 @@ class StreamingTextDataset(IterableDataset):
         state = self.stream_data_state.get_shard(self.rank, worker_id, num_workers)
         token_buffer = list(state.token_buffer)
 
+        def iter_windows(buffer: list[int]) -> Iterator[tuple[list[int], list[int]]]:
+            """Yield complete windows and the exact tail to persist for each."""
+            while len(buffer) >= self.max_seq_len:
+                chunk = buffer[: self.max_seq_len]
+                buffer = buffer[self.max_seq_len - self.overlap :]
+                yield chunk, buffer
+
         for line_idx, line in enumerate(
             self.text_source.iter_texts(skip=state.line_index),
             start=state.line_index,
@@ -157,9 +164,13 @@ class StreamingTextDataset(IterableDataset):
             # ever holds the post-window tail.
             token_buffer = [*token_buffer, *encoded]
             state.line_index = line_idx + 1
+            # Persist the pre-window buffer even when no complete window was
+            # produced: with a short corpus the tail used to be lost because
+            # ``state.token_buffer`` was only assigned inside the window loop.
+            state.token_buffer = token_buffer
 
-            while len(token_buffer) >= self.max_seq_len:
-                chunk = token_buffer[: self.max_seq_len]
+            for chunk, window_tail in iter_windows(token_buffer):
+                token_buffer = window_tail
                 # ``overlap`` is a STRIDE, not a token sink: the tail after
                 # each window must carry into the next one. The ``else []``
                 # this replaces did not "drop the overlap" — with the default
@@ -173,8 +184,16 @@ class StreamingTextDataset(IterableDataset):
                 # lost on document-length lines. No error, no warning, and the
                 # dropped remainder is not recoverable from the persisted
                 # ``state.token_buffer``.
-                token_buffer = token_buffer[self.max_seq_len - self.overlap :]
                 state.token_buffer = token_buffer
 
                 input_ids = torch.tensor(chunk, dtype=torch.long)
                 yield {"input_ids": input_ids, "labels": input_ids.clone()}
+
+        # The source can end with a complete window still buffered (or a
+        # resumed state can start with one); drain it with the same stride so
+        # an exhausted source does not silently drop the final window.
+        for chunk, window_tail in iter_windows(token_buffer):
+            token_buffer = window_tail
+            state.token_buffer = token_buffer
+            input_ids = torch.tensor(chunk, dtype=torch.long)
+            yield {"input_ids": input_ids, "labels": input_ids.clone()}

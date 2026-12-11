@@ -16,12 +16,6 @@ See ADR-008 and docs/superpowers/specs/2026-07-22-mixed-precision-quantization-d
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from typing import Any
-
-# Type variable used by `resolve_layer_policies[T]`. Algorithm-agnostic
-# helper accepts any dataclass with the four override fields
-# (bits, group_size, sym, act_order).
-type _BaseConfig = Any  # type: ignore[misc]
 
 
 @dataclass(frozen=True)

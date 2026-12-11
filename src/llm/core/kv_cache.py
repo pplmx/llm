@@ -152,6 +152,24 @@ class KVCache:
              Correct handling usually implies the model knows how to mask using attention mask.
         """
         seq_len_new = k_new.size(2)
+        # A negative start position is not a wrap-around contract: the scalar
+        # branch slices from the END (writing or no-oping at the wrong place),
+        # and the tensor branches reach advanced indexing with negative ids
+        # (silently writing the tail, or raising a broadcast error after some
+        # rows were already written). Reject before any write. Tensor positions
+        # are checked once per call; the compile path skips the host read so a
+        # graph is not broken by the guard.
+        if isinstance(start_pos, int):
+            if start_pos < 0:
+                raise ValueError(f"start_pos must be >= 0, got {start_pos!r}")
+        elif torch.compiler.is_compiling():
+            # ``.item()`` would break the graph, so eager-style validation is
+            # unavailable here. ``_check_tensor_all`` lowers to an assertion op
+            # that raises inside the compiled graph; the eager path keeps its
+            # clear ValueError below.
+            torch._check_tensor_all(start_pos >= 0, "start_pos must be >= 0")
+        elif bool((start_pos < 0).any().item()):
+            raise ValueError(f"start_pos must be >= 0, got a negative position in {start_pos.tolist()}")
 
         if isinstance(start_pos, int):
             # Scalar start_pos: every batch slot writes the same contiguous range.
