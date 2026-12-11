@@ -66,9 +66,15 @@ a shared prefix (`<name>` = `latest` / `best` / `epoch_<N>`):
 The `CheckpointManager` writes all three files together, and
 `load_checkpoint` accepts both the new three-file layout AND the
 legacy single-file layout — existing checkpoints from v0.0.5 and
-earlier keep loading without manual migration. The legacy path is
-auto-detected by checking whether `<ckp_path>.safetensors` exists;
-if not, fall back to `torch.load(<ckp_path>)`.
+earlier keep loading without manual migration. Detection is
+sidecar-authoritative: if ANY of the three split sidecars exists, the
+split layout wins. One or two present sidecars raise
+`CheckpointIncompleteError` instead of silently falling back to a
+stale legacy file (a crash between renames must be loud); only when
+none of the three exists does the loader fall back to
+`torch.load(<ckp_path>.pt)` and emit the deprecation warning below.
+`tests/verification/test_exhaustive_checkpoint.py` pins the full
+presence matrix.
 
 When the legacy path is loaded, the manager emits a one-line
 `DeprecationWarning` recommending `llm migrate-ckpt <ckp_path>` (a

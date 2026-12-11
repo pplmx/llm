@@ -113,6 +113,19 @@ quantize_model_awq(
   follow-up 可去掉
 - **零破坏性变更**：GPTQ / simple-PTQ 路径不动；`LayerQuantPolicy` 是加性复用
 
+## Verification (invariants report)
+
+- QUANT-3: the group loop covers every column exactly once (including
+  non-dividing group sizes and the `-1`/oversized per-channel collapse) and the
+  per-group rounding error is at most half a scale.
+- QUANT-4: `_pack_weights` storage dequantizes to exactly the same values as
+  `_group_quantize_dequant` for 4/8 bits and per-channel groups (plus group
+  sizes dividing the row).
+- Residual: the activation-weighted coordinate search in `_search_scale` is
+  pinned by the repo's own
+  `test_awq_search_matches_packed_dequantization`; the invariants report does
+  not re-prove the search (report LIMIT-QUANT-1).
+
 ## References
 
 - [ADR-007](./007-gptq-integration.md) — GPTQ integration（基础量化路径）

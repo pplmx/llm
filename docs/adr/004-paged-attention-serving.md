@@ -59,3 +59,14 @@ Accepted
   `_lock_step_pre`. A follow-up slice.
 - `flash_attn` rejects `paged_kv_cache` (no paged kernel exposed);
   use `attn_impl="mha"` when serving with paged KV.
+
+## Verification (invariants report)
+
+- PAGED-1: a scrambled `block_tables` order produces the same output as dense
+  attention over the same logical tokens (causal prefill and full-context
+  decode).
+- ATTN-2: GQA (`num_heads=4`, `num_kv_heads=2`), a mixed prefill+decode batch,
+  and a partial last block also match the dense reference.
+- Residual: sparse/streaming attention masks are composed in the engine's mask,
+  not by the paged kernel, and are not covered by these checks (report
+  LIMIT-ATTN-1).

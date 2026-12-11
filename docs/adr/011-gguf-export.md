@@ -106,6 +106,16 @@ export/gguf/
 - **零破坏性变更**：ONNX / TorchScript 路径不动，EXPORT_REGISTRY 新增一个
   entry-point 目标；`llm.export` 公共面只增不改
 
+## Verification (invariants report)
+
+- EXP-5: Q4_0/Q8_0 whole-block layout, lattice values and rounding bounds.
+- GGUF-1: `GGUFWriter` → `GGUFReader` round-trip preserves typed metadata,
+  tensor info and values (F32 exact, Q4_0/Q8_0 equal to the block math); magic,
+  version and counts are checked; bad magic, duplicate/empty tensors,
+  non-block-aligned Q4_0 shapes and too-small alignment raise typed errors.
+- Residual: byte-level interoperability with llama.cpp is an external
+  ecosystem check, not part of this report (report LIMIT-EXP-2).
+
 ## References
 
 - [GGUF file format spec（ggml-org/ggml `docs/gguf.md`）](https://github.com/ggml-org/ggml/blob/master/docs/gguf.md)

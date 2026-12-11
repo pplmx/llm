@@ -111,8 +111,8 @@ RuntimeError: parameter 2 lies outside rank 0's reduced segment
 每个 step：
 
 1. **反向结束**：得到每个 rank 自己的局部梯度（它那份 microbatch 的贡献）。
-2. **归约**：`reduce_scatter_tensor` 把「全量梯度和」分片——rank `r` 拿到自己
-   owned 参数那一段的**全局平均**梯度。
+2. **归约**：逐参数 `all_reduce(grad, op=AVG)`（上方「实现后修正」的最终机制；
+   不再使用 `reduce_scatter`），每个 rank 得到全量参数的**全局平均**梯度。
 3. **更新**：owner 用自己的分片梯度做内层 `optimizer.step()`。
 4. **广播参数**：复用 Stage-1 的 `_sync()`（all_gather + owner 切片），保证每个
    rank 的权重一致。
@@ -125,6 +125,7 @@ RuntimeError: parameter 2 lies outside rank 0's reduced segment
 
 - **配置**：`DistributedConfig` 增 `zero_stage: int = 1`，取值 `1 | 2`；`parallel_strategy="zero"`
   保持不变。不新增 strategy 名字，避免与 tp/pp/3d 的组合矩阵爆炸。
+
 - **梯度裁剪**：Stage-2 下全局梯度范数必须在**归约之前**算（那时每个 rank 还持有全量
   局部梯度），用 `all_reduce` 求平方和再开方。这正是
   `engine.py` 现在 `clip_grad_norm_tp` / `clip_grad_norm_` 的调用位置附近要处理的分支。
@@ -135,8 +136,10 @@ RuntimeError: parameter 2 lies outside rank 0's reduced segment
   `clip_grad_norm_tp` 已经支持「在给定 group 上 all-reduce 平方和」（见
   `parallel.py:793` 的 docstring：「every rank would clip with a different (too small)
   local factor and the shards drift apart」），Stage-2 可以直接复用它的 group 语义。
+
 - **检查点**：沿用 `collective_state_dict()` 与 `ZERO_RANK_STATES_KEY`，Stage-2 的
   优化器状态形状与 Stage-1 一致（仍然是 owned 子集），无需新格式。
+
 - **AMP**：fp16 继续拒绝（理由不变）；bf16/fp32 可用。
 
 ### 4. 明确不做的事
@@ -174,6 +177,17 @@ RuntimeError: parameter 2 lies outside rank 0's reduced segment
 - `DistributedConfig` 多一个 `zero_stage` 字段；已有配置默认 `1`，行为不变。
 - `ZeroOptimizer` 需要一个 Stage-2 变体（新增类，不改 Stage-1 的），二者共享参数
   归属与 `_sync`。
+
+## Verification (invariants report)
+
+- DIST-4: round-robin `owner(i) = i % world_size` is a balanced partition of the
+  flat parameter list.
+- DIST-5: `clip_grad_norm_tp` uses the global norm and the closed-form clip
+  factor; a non-finite grad poisons the returned norm for the skip signal.
+- Residual: the multi-process Stage-2/3 equivalence (owner update + all-gather
+  identical weights) is covered by the repo's gloo suites such as
+  `tests/training/distributed/test_zero_stage2_primitives.py`, not re-proved in
+  the invariants report (LIMIT-DIST-1).
 
 ## References
 

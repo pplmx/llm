@@ -150,6 +150,18 @@ independently testable against `json.loads`.
 partially-implemented checker is a poor trade. If callers need full JSON Schema
 semantics, that decision should be made on its own merits.
 
+## Verification (invariants report)
+
+- JSON-1: the post-generation validator accepts the supported keyword subset
+  and reports a JSON path for type/required/enum/additionalProperties
+  violations; unknown keywords are ignored.
+- JSON-2: the character grammar accepts complete valid documents with
+  `done=True`, accepts every proper prefix without completing, rejects invalid
+  documents, and agrees with `json.loads` on the sampled set; after `done`
+  every character is refused and leading whitespace is refused.
+- Residual: the `GrammarConstrainedProcessor` token-boundary replay (ADR-017 §3)
+  is not covered by these grammar-level checks (report LIMIT-SERV-1).
+
 ## References
 
 - `src/llm/serving/json_grammar.py`
