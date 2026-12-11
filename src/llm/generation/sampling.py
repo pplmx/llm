@@ -397,12 +397,43 @@ def mask_undecodable_logits(logits: torch.Tensor, tokenizer_vocab_size: int | No
         logits[:, tokenizer_vocab_size:] = -float("inf")
 
 
+def _require_finite_logits(logits: torch.Tensor) -> None:
+    """Reject non-finite logits before they become a sampling distribution.
+
+    ``softmax`` of a row containing ``nan``/``+inf`` is ``nan``; greedy sampling
+    then silently returns index 0 (``argmax`` of NaN), and non-greedy sampling
+    dies later inside ``torch.multinomial`` with a message that names neither
+    the logits nor the model. A NaN forward pass must be reported at the
+    boundary instead of being turned into a token.
+    """
+    # ``-inf`` is a legitimate mask value: the serving engine masks pad tokens
+    # and ``mask_undecodable_logits`` masks ids the tokenizer cannot decode, both
+    # before calling the sampler. Reject only NaN and +inf, and reject a row
+    # with no finite entry at all (an all-``-inf`` row has no token to choose).
+    # Both predicates are reduced on-device and read with ONE host sync; doing
+    # them as separate ``bool(...)`` calls costs two extra synchronizations per
+    # sampled row (measured 3 syncs per row in the batched engine).
+    finite = torch.isfinite(logits)
+    flags = torch.stack(
+        (
+            finite.any(dim=-1).all(),
+            torch.isnan(logits).any() | torch.isposinf(logits).any(),
+        )
+    )
+    has_finite_row, has_invalid = flags.tolist()
+    if not has_finite_row:
+        raise ValueError("logits must contain at least one finite entry per row")
+    if has_invalid:
+        raise ValueError("logits must not contain NaN or +inf")
+
+
 def sampling_probs(
     logits: torch.Tensor,
     *,
     temperature: float = 1.0,
     top_k: int | None = None,
     top_p: float | None = None,
+    validate: bool = True,
 ) -> torch.Tensor:
     """Return the exact softmax distribution ``sample_next_token`` draws from.
 
@@ -427,6 +458,9 @@ def sampling_probs(
             probability exceeds ``top_p`` are masked out. ``top_p >= 1.0``
             (and ``None``) disable the filter — they draw from the full
             distribution, matching OpenAI's "1.0 means no truncation" default.
+        validate: When False, skip the finite-logits guard. Internal callers
+            that already validated a whole batch in one host read may set this;
+            public callers should leave it True.
     """
     # A non-positive temperature would silently invert the logits (anti-greedy)
     # or divide by zero. ``temperature == 0`` is the caller's greedy case
@@ -472,6 +506,8 @@ def sampling_probs(
     # dtype. Sampling is a tiny fraction of forward cost, so widening is free in
     # practice and makes small-but-valid temperatures behave the same at every
     # precision.
+    if validate:
+        _require_finite_logits(logits)
     next_logits = logits.float() / temperature
 
     if top_k is not None:
@@ -515,9 +551,16 @@ def sample_next_token(
     temperature: float = 1.0,
     top_k: int | None = None,
     top_p: float | None = None,
+    validate: bool = True,
 ) -> int:
-    """Sample one token id from 1D logits."""
+    """Sample one token id from 1D logits.
+
+    ``validate=False`` skips the finite-logits guard for callers (the batched
+    engine) that validated the whole batch in one host read.
+    """
     if temperature == 0:
+        if validate:
+            _require_finite_logits(logits)
         return int(torch.argmax(logits, dim=-1).item())
     if not math.isfinite(temperature):
         # NaN compares False against BOTH == 0 and < 0, so it slipped past the
@@ -538,5 +581,6 @@ def sample_next_token(
         temperature=temperature,
         top_k=top_k,
         top_p=top_p,
+        validate=validate,
     )
     return int(torch.multinomial(probs, num_samples=1).item())

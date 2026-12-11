@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 import torch
+from torch.nn.utils.rnn import pad_sequence
 
 from llm.core.kv_cache import KVCache
 from llm.generation.sampling import (
@@ -821,16 +822,26 @@ class ContinuousBatchingEngine:
             prefix_full_hits.append(prefix_full_hit)
 
         max_len = max(seq_input_lengths)
-
-        padded_input_ids = torch.zeros((batch_size, max_len), dtype=torch.long, device=self.device)
-        padded_position_ids = torch.zeros((batch_size, max_len), dtype=torch.long, device=self.device)
-        batch_indices = torch.tensor(batch_slots_list, dtype=torch.long, device=self.device)
-
         pad_id = 0
         if hasattr(self.tokenizer, "pad_token_id") and self.tokenizer.pad_token_id is not None:
             pad_id = self.tokenizer.pad_token_id
 
-        padded_input_ids.fill_(pad_id)
+        # Build the padded batch on CPU and transfer it in ONE copy per tensor.
+        # The previous loop allocated a CUDA tensor per row and copied each into
+        # the padded matrix (2B small H2D copies per step); at batch 32 that was
+        # measurable in the engine's pre-step. ``pad_sequence`` keeps the same
+        # pad value semantics and produces the identical [B, max_len] arrays.
+        padded_input_ids = pad_sequence(
+            [torch.tensor(ids, dtype=torch.long) for ids in batch_input_ids_list],
+            batch_first=True,
+            padding_value=pad_id,
+        ).to(self.device)
+        padded_position_ids = pad_sequence(
+            [torch.tensor(positions, dtype=torch.long) for positions in batch_position_ids_list],
+            batch_first=True,
+            padding_value=0,
+        ).to(self.device)
+        batch_indices = torch.tensor(batch_slots_list, dtype=torch.long, device=self.device)
 
         q_len = max_len
         k_len = self.max_seq_len
@@ -855,22 +866,21 @@ class ContinuousBatchingEngine:
         # indexed by the real position id below and OR-ed with the causal mask.
         sparse_mask_out = self._sparse_pattern_mask(k_len)
 
-        for i, length in enumerate(seq_input_lengths):
-            input_row = torch.tensor(batch_input_ids_list[i], dtype=torch.long, device=self.device)
-            pos_row = torch.tensor(batch_position_ids_list[i], dtype=torch.long, device=self.device)
-
-            padded_input_ids[i, :length] = input_row
-            padded_position_ids[i, :length] = pos_row
-
-            # True = mask out columns > position[s] (the sdpa wrapper's
-            # convention), so each query position s sees keys 0..position[s].
-            q_pos_row = padded_position_ids[i, :length].reshape(1, 1, length, 1)
-            run_attn_mask[i, :, :length, :] = col_indices > q_pos_row
-            if sparse_mask_out is not None:
-                # Fold the sparse pattern for each query row's real absolute
-                # position (sink + window), on top of the causal mask.
-                pos = padded_position_ids[i, :length].long()
-                run_attn_mask[i, :, :length, :] = run_attn_mask[i, :, :length, :] | sparse_mask_out[pos]
+        # Build the causal overlay for the whole batch in one broadcast:
+        # True = mask out columns > position[s] (the sdpa wrapper's
+        # convention), so each query position s sees keys 0..position[s].
+        # Padded query columns (j >= real row length) are masked fully.
+        # The previous per-row loop wrote one [q_len, k_len] slice per row;
+        # at batch 32 this was one of the larger pre-step costs.
+        run_attn_mask = col_indices > padded_position_ids[:, None, :, None]
+        real_query_columns = torch.arange(q_len, device=self.device).reshape(1, q_len, 1) < (
+            torch.tensor(seq_input_lengths, dtype=torch.long, device=self.device).reshape(-1, 1, 1)
+        )
+        run_attn_mask = run_attn_mask | (~real_query_columns)[:, None, :, :]
+        if sparse_mask_out is not None:
+            # Fold the sparse pattern for each query row's real absolute
+            # position (sink + window), on top of the causal mask.
+            run_attn_mask = run_attn_mask | sparse_mask_out[padded_position_ids].unsqueeze(1)
 
         return _StepInputs(
             running_sequences=running_sequences,
@@ -912,8 +922,25 @@ class ContinuousBatchingEngine:
             # shared by every row in the batch and must abort the whole step.
             return _StepResult(inputs=inputs, forward_failed=exc)
 
-        next_token_ids: list[int] = []
+        next_token_ids: list[int] = [-1] * len(inputs.seq_input_lengths)
         failed_rows: list[int] = []
+        prepared: list[tuple[int, Sequence, torch.Tensor]] = []
+
+        def fail_row(row: int, exc: BaseException) -> None:
+            # A PER-ROW sampling / penalty failure (a bad sampling param that
+            # slipped past schema validation, an undecodable token, a
+            # non-finite row) is row-local: FINISHED + slot-released by
+            # post-compute while healthy rows continue. Log loud so operators
+            # see the 4xx-class cause; it is not a shared forward failure.
+            logger.error(
+                "batched engine: row %d (request %s) sampling failed: %s: %s",
+                row,
+                getattr(inputs.running_sequences[row], "request_id", "?"),
+                type(exc).__name__,
+                exc,
+            )
+            failed_rows.append(row)
+
         for i, length in enumerate(inputs.seq_input_lengths):
             try:
                 seq = inputs.running_sequences[i]
@@ -961,33 +988,36 @@ class ContinuousBatchingEngine:
                     # accumulates.
                     produced = self.tokenizer.decode(seq.generated_ids) if seq.generated_ids else ""
                     seq_logits = seq.logits_processor(seq_logits, produced)
-                next_token_ids.append(
-                    sample_next_token(
-                        seq_logits,
-                        temperature=seq.temperature,
-                        top_k=seq.top_k,
-                        top_p=seq.top_p,
-                    )
+                prepared.append((i, seq, seq_logits))
+            except (ValueError, KeyError, IndexError) as exc:
+                fail_row(i, exc)
+
+        # Validate the whole prepared batch with ONE host read. The sampler's
+        # per-row guard would synchronise once per row (measured 3 syncs/row
+        # before it was folded to one); at batch 32 that was a measurable part
+        # of a decode step. ``-inf`` mask entries remain legal here: they are
+        # how pad/undecodable ids are represented.
+        finite_rows: list[bool] = []
+        if prepared:
+            stacked = torch.stack([entry[2] for entry in prepared])
+            finite = torch.isfinite(stacked)
+            bad_rows = (~finite.any(dim=-1)) | torch.isnan(stacked).any(dim=-1) | torch.isposinf(stacked).any(dim=-1)
+            finite_rows = (~bad_rows).tolist()
+
+        for (row, seq, seq_logits), row_is_finite in zip(prepared, finite_rows, strict=True):
+            if not row_is_finite:
+                fail_row(row, ValueError("logits must contain finite entries and no NaN/+inf"))
+                continue
+            try:
+                next_token_ids[row] = sample_next_token(
+                    seq_logits,
+                    temperature=seq.temperature,
+                    top_k=seq.top_k,
+                    top_p=seq.top_p,
+                    validate=False,
                 )
             except (ValueError, KeyError, IndexError) as exc:
-                # A PER-ROW sampling / penalty failure (a bad sampling param
-                # that slipped past schema validation, an undecodable token,
-                # an out-of-range pad id — row-local conditions that would
-                # deterministically fail this request no matter how often it
-                # is retried). Fail ONLY this row: mark it FINISHED + release
-                # its slot in post-compute so the shared step keeps serving
-                # the other concurrent requests. The row is
-                # logged loud so operators see the 4xx-class cause; it is NOT
-                # a model-forward failure shared by the whole batch.
-                logger.error(
-                    "batched engine: row %d (request %s) sampling failed: %s: %s",
-                    i,
-                    getattr(inputs.running_sequences[i], "request_id", "?"),
-                    type(exc).__name__,
-                    exc,
-                )
-                failed_rows.append(i)
-                next_token_ids.append(-1)  # placeholder; never appended below
+                fail_row(row, exc)
         if failed_rows and len(failed_rows) == len(next_token_ids):
             # Every row in the batch failed — roll it up into a forward
             # failure so the engine-level livelock guard marks

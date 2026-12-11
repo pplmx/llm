@@ -627,11 +627,11 @@ def test_engine_isolates_per_row_sampling_failure(tiny_model, device, mock_token
 
     real_sample = be.sample_next_token
 
-    def _sampling_that_rejects_top_k_5(logits, *, temperature=1.0, top_k=None, top_p=None):
+    def _sampling_that_rejects_top_k_5(logits, *, temperature=1.0, top_k=None, top_p=None, validate=True):
         # Simulate a sampling-implementation param rejection for one row only.
         if top_k == 5:
             raise ValueError("top_k=5 unsupported by this sampling implementation")
-        return real_sample(logits, temperature=temperature, top_k=top_k, top_p=top_p)
+        return real_sample(logits, temperature=temperature, top_k=top_k, top_p=top_p, validate=validate)
 
     monkeypatch.setattr(be, "sample_next_token", _sampling_that_rejects_top_k_5)
 
