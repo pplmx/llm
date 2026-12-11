@@ -57,6 +57,7 @@ exclude_docs: |
   audits/*
   superpowers/*
   agents/*
+  verification/*
   adr/template.md
 
 plugins:

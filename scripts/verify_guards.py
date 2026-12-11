@@ -71,8 +71,8 @@ GUARDS: tuple[Guard, ...] = (
     Guard(
         name="streaming-tail-kept",
         source="src/llm/data/datasets/streaming.py",
-        fixed="token_buffer = token_buffer[self.max_seq_len - self.overlap :]",
-        broken="token_buffer = token_buffer[self.max_seq_len - self.overlap :] if self.overlap > 0 else []",
+        fixed="                buffer = buffer[self.max_seq_len - self.overlap :]",
+        broken="                buffer = buffer[self.max_seq_len - self.overlap :] if self.overlap > 0 else []",
         test="tests/data/test_streaming.py",
     ),
     Guard(
@@ -383,6 +383,93 @@ GUARDS: tuple[Guard, ...] = (
         fixed='            if not hasattr(module, "_original_up_weight"):',
         broken="            if True:",
         test="tests/core/test_adapter.py",
+    ),
+    # --- MoE routing: shape contract and prefix-cache block lifetime ----------
+    #
+    # ``view`` requires a contiguous input. The MoE layer sits after a
+    # transformer block, where callers can legitimately transpose/slice, so the
+    # input contract is shape-based. The property test feeds a strided tensor.
+    Guard(
+        name="moe-noncontiguous-reshape",
+        source="src/llm/core/moe/moe.py",
+        fixed="        x = x.reshape(-1, self.hidden_size)  # Flatten to [batch_size * seq_len, hidden_size]",
+        broken="        x = x.view(-1, self.hidden_size)  # Flatten to [batch_size * seq_len, hidden_size]",
+        test="tests/core/moe/test_moe_routing_properties.py",
+    ),
+    # --- a cached prefix's blocks must stay allocated ------------------------
+    #
+    # The cache stores a snapshot of the owner's physical block ids. Without a
+    # pin, the owner's COW plus a replayer's free returns those blocks to the
+    # pool while the entry still names them; the next replay forks a freed id
+    # (ValueError after already forking the earlier blocks) and the engine
+    # retries the same poisoned step forever.
+    Guard(
+        name="prefix-cache-pins-blocks",
+        source="src/llm/core/paged_attention/paged_kv_cache.py",
+        fixed="        if seq_id in self.block_manager.sequences:\n            self.block_manager.validate_blocks_allocated(block_ids)",
+        broken="        if False:\n            self.block_manager.validate_blocks_allocated(block_ids)",
+        test="tests/core/test_paged_prefix_pinning.py",
+    ),
+    # The same replay path must validate every (layer, block) BEFORE forking:
+    # a mid-way failure used to leave the already-forked blocks referenced.
+    Guard(
+        name="stage-prefix-atomic-validation",
+        source="src/llm/core/paged_attention/block_manager.py",
+        fixed=(
+            "        for allocator in self.allocators:\n"
+            "            for block_id in prefix_block_ids:\n"
+            "                if not allocator.is_allocated(block_id):\n"
+            '                    raise ValueError(f"Block {block_id} is not allocated")\n'
+            "        for allocator in self.allocators:\n"
+            "            for block_id in prefix_block_ids:\n"
+            "                allocator.fork(block_id)"
+        ),
+        broken=(
+            "        for allocator in self.allocators:\n"
+            "            for block_id in prefix_block_ids:\n"
+            "                allocator.fork(block_id)"
+        ),
+        test="tests/core/test_paged_prefix_pinning.py",
+    ),
+    # --- cache input guards found by the round-2 invariant sweep -------------
+    #
+    # A negative start position is not a wrap-around contract: the scalar branch
+    # writes at the wrong tail position (or no-ops), and tensor branches can
+    # write some rows before raising. The guard must fire before any write.
+    Guard(
+        name="dense-negative-start-pos",
+        source="src/llm/core/kv_cache.py",
+        fixed='            if start_pos < 0:\n                raise ValueError(f"start_pos must be >= 0, got {start_pos!r}")',
+        broken='            if False:\n                raise ValueError(f"start_pos must be >= 0, got {start_pos!r}")',
+        test="tests/core/test_cache_input_guards.py",
+    ),
+    # The paged cache writes one row per seq_id. A multi-row tensor used to
+    # advance the block table/token count and only then fail, leaving state with
+    # no matching K/V.
+    Guard(
+        name="paged-update-single-row",
+        source="src/llm/core/paged_attention/paged_kv_cache.py",
+        fixed="        if k_new.shape[0] != 1 or v_new.shape[0] != 1:",
+        broken="        if False:",
+        test="tests/core/test_cache_input_guards.py",
+    ),
+    # Later layers in one forward step must write the same S as layer 0; a
+    # mismatch used to derive the start offset and write at the wrong positions.
+    Guard(
+        name="paged-layer-step-tokens",
+        source="src/llm/core/paged_attention/paged_kv_cache.py",
+        fixed="            if expected_tokens is not None and expected_tokens != num_new_tokens:",
+        broken="            if False:",
+        test="tests/core/test_cache_input_guards.py",
+    ),
+    # NaN/inf logits used to make greedy argmax emit token 0 with no error and
+    # non-greedy sampling fail later inside torch.multinomial.
+    Guard(
+        name="sampling-finite-logits",
+        source="src/llm/generation/sampling.py",
+        fixed="    if has_invalid:",
+        broken="    if False:",
+        test="tests/inference/test_sampling_nonfinite_logits.py",
     ),
 )
 

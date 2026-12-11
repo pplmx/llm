@@ -1,0 +1,926 @@
+"""Mutation harness: prove the property tests notice the original defects.
+
+Each entry in ``scripts/verify_guards.py`` pairs a fixed defect with the one-line
+change that reintroduces it. That file runs the *guard* tests; this harness runs
+the **property tests** in this directory against the same mutations, so a
+property test can only be called discriminative if it actually goes RED.
+
+This is a developer tool, deliberately not a test: a test that rewrites ``src/``
+would break isolation and drag a multi-second mutation run into every suite.
+
+Usage::
+
+    uv run python tests/property/mutation_harness.py            # every mapping
+    uv run python tests/property/mutation_harness.py --list
+    uv run python tests/property/mutation_harness.py --only alibi fp8
+
+Exit status: 0 when every mapped guard fires, 1 when one stays green, 2 when the
+run could not be performed safely (dirty ``src/``, stale mutation anchor, or a
+restore that did not reproduce the original bytes).
+"""
+
+from __future__ import annotations
+
+import argparse
+import pathlib
+import shutil
+import subprocess
+import sys
+import types
+from dataclasses import dataclass
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
+PROPERTY_TESTS = "tests/property"
+
+#: guard name -> pytest node ids in this directory that must go red.
+MAPPING: dict[str, tuple[str, ...]] = {
+    "embedding-scale-flag": (f"{PROPERTY_TESTS}/test_compat_mapping.py::test_embedding_scale_flag_is_honoured",),
+    "use-alibi-read-back": (f"{PROPERTY_TESTS}/test_compat_mapping.py::test_alibi_flag_is_honoured",),
+    "alibi-odd-exponents": (
+        f"{PROPERTY_TESTS}/test_alibi_slopes.py::test_alibi_slopes_follow_the_paper_sequence",
+        f"{PROPERTY_TESTS}/test_alibi_slopes.py::test_every_head_gets_its_own_usable_slope",
+    ),
+    "streaming-tail-kept": (
+        f"{PROPERTY_TESTS}/test_streaming_windows.py::test_streaming_windows_deliver_every_token_exactly_once",
+    ),
+    "grpo-lower-clip": (
+        f"{PROPERTY_TESTS}/test_grpo_clip_objective.py::test_a_negative_advantage_is_not_capped_above_the_upper_clip",
+        f"{PROPERTY_TESTS}/test_grpo_clip_objective.py::test_a_negative_advantage_is_flat_below_the_lower_clip",
+    ),
+    "fp8-clamp": (
+        f"{PROPERTY_TESTS}/test_fp8_activation_range.py::test_static_activation_scale_never_overflows_the_format",
+        f"{PROPERTY_TESTS}/test_fp8_activation_range.py::test_a_calibrated_e5m2_scale_does_not_destroy_a_larger_input",
+    ),
+    "prune-whole-model": (f"{PROPERTY_TESTS}/test_prune_sparsity.py::test_sparsity_counts_every_linear_in_the_model",),
+    "seed-one-refused": (f"{PROPERTY_TESTS}/test_serving_schemas.py::test_every_integer_seed_is_refused",),
+    "dotted-stem": (f"{PROPERTY_TESTS}/test_checkpoint_compat.py::test_dotted_checkpoint_stems_are_never_truncated",),
+    "legacy-sidecar-rule": (
+        f"{PROPERTY_TESTS}/test_checkpoint_compat.py::test_a_sidecar_without_an_optional_field_still_compares_it",
+    ),
+    "attn-sparse-guarded": (
+        f"{PROPERTY_TESTS}/test_checkpoint_compat.py::test_every_compared_field_has_a_legacy_rule",
+    ),
+    "glu-refused": (f"{PROPERTY_TESTS}/test_activation_factory.py::test_glu_is_refused_with_an_actionable_message",),
+    "mask-replays-each-token": (
+        f"{PROPERTY_TESTS}/test_json_grammar_properties.py::test_the_mask_admits_exactly_the_tokens_the_grammar_accepts",
+    ),
+    "clone-copies-every-field": (
+        f"{PROPERTY_TESTS}/test_json_grammar_properties.py::test_a_clone_is_an_independent_complete_copy",
+        f"{PROPERTY_TESTS}/test_json_grammar_properties.py::test_clone_preserves_non_default_leading_whitespace",
+        f"{PROPERTY_TESTS}/test_json_grammar_properties.py::test_clone_keeps_the_string_key_flag",
+    ),
+    "schema-boundary-keywords": (
+        f"{PROPERTY_TESTS}/test_schema_validation.py::test_boundary_keywords_accept_exactly_the_values_the_schema_allows",
+    ),
+    "stream-decodes-whole-characters": (
+        f"{PROPERTY_TESTS}/test_streaming_decoder.py::test_streamed_text_equals_the_non_streamed_decode",
+    ),
+    "stream-flushes-the-decoder": (
+        f"{PROPERTY_TESTS}/test_streaming_decoder.py::test_a_stream_cut_mid_character_reports_its_held_tail",
+    ),
+    "padding-idx-is-recorded": (
+        f"{PROPERTY_TESTS}/test_checkpoint_compat.py::test_padding_idx_reaches_the_decoder_constructor",
+    ),
+    "infinite-memory-keeps-gradient": (
+        f"{PROPERTY_TESTS}/test_infinite_attention_gradient.py::test_retrieval_gradient_matches_a_finite_difference",
+    ),
+    "grpo-shifted-log-probs": (
+        f"{PROPERTY_TESTS}/test_training_numeric_guards.py::test_grpo_per_token_log_probs_read_the_next_id",
+    ),
+    "distill-shifted-pair": (
+        f"{PROPERTY_TESTS}/test_training_numeric_guards.py::test_distillation_shift_aligns_logits_with_the_next_label",
+    ),
+    "lm-task-length-guards": (
+        f"{PROPERTY_TESTS}/test_training_numeric_guards.py::test_lm_log_probs_refuse_a_single_token_sequence",
+    ),
+    "zero-subset-optimizer": (
+        f"{PROPERTY_TESTS}/test_optimizer_subset.py::test_the_subset_optimizer_covers_exactly_the_given_parameters",
+    ),
+    "compile-mode-validated": (
+        f"{PROPERTY_TESTS}/test_serving_config_properties.py::test_compile_mode_accepts_exactly_torchs_modes",
+    ),
+    "yaml-null-shadows-env-warns": (
+        f"{PROPERTY_TESTS}/test_serving_config_properties.py::test_a_null_yaml_value_warns_for_every_sensitive_field",
+    ),
+    "sampling-temperature-finite": (
+        f"{PROPERTY_TESTS}/test_sampling_guards.py::test_every_sampling_entry_point_refuses_a_non_finite_temperature",
+    ),
+    "fused-penalties-finite": (
+        f"{PROPERTY_TESTS}/test_sampling_guards.py::test_every_penalty_entry_point_refuses_a_non_finite_value",
+    ),
+    "distillation-temperature-finite": (
+        f"{PROPERTY_TESTS}/test_training_numeric_guards.py::test_distillation_temperature_must_be_finite",
+    ),
+    "clip-max-norm-finite": (
+        f"{PROPERTY_TESTS}/test_training_numeric_guards.py::test_zero_clipping_refuses_a_non_finite_max_norm",
+    ),
+    "disable-adapter-idempotent": (
+        f"{PROPERTY_TESTS}/test_adapter_idempotence.py::test_balanced_disable_enable_restores_the_trained_adapter",
+    ),
+}
+
+
+@dataclass(frozen=True)
+class Mutation:
+    """A round-2 defect without a ``verify_guards.py`` entry.
+
+    Fields mirror :class:`Guard`; the original broken behaviour is reconstructed
+    from the fix commit's diff (recorded in the docstring of the property test).
+    """
+
+    name: str
+    source: str
+    fixed: str
+    broken: str
+    tests: tuple[str, ...]
+
+
+#: Property-testable defects converted from example-guard/unclassified records.
+#: Each ``fixed`` string is the code the fix introduced; ``broken`` reintroduces
+#: the defect exactly as the fix commit shows it.
+CUSTOM_MUTATIONS: tuple[Mutation, ...] = (
+    Mutation(
+        "compat-norm-impl-inference",
+        "src/llm/compat/weight_mapping.py",
+        '"norm_impl": hf_config.get("norm_impl", "rms_norm" if "rms_norm_eps" in hf_config else "layer_norm"),',
+        '"norm_impl": hf_config.get("norm_impl", "layer_norm"),',
+        (f"{PROPERTY_TESTS}/test_compat_mapping.py::test_norm_impl_is_inferred_from_the_rms_marker",),
+    ),
+    Mutation(
+        "eager-pad-eos-skip",
+        "src/llm/generation/eager.py",
+        "    eos_ids = normalize_eos_ids(eos_token_id)\n    if eos_ids and pad_token_id in eos_ids:\n        return",
+        "    eos_ids = normalize_eos_ids(eos_token_id)\n    if False:\n        return",
+        (f"{PROPERTY_TESTS}/test_eos_and_stop_sequences.py::test_pad_and_eos_sharing_an_id_keeps_eos_emittable",),
+    ),
+    Mutation(
+        "accuracy-tensor-guard",
+        "src/llm/evaluation/metrics/accuracy.py",
+        '        for label, value in (("predictions", predictions), ("references", references)):\n            if isinstance(value, Tensor):',
+        '        for label, value in (("predictions", predictions), ("references", references)):\n            if False:',
+        (f"{PROPERTY_TESTS}/test_evaluation_properties.py::test_accuracy_is_the_fraction_of_exact_matches",),
+    ),
+    Mutation(
+        "preset-dedup-source",
+        "src/llm/data/presets.py",
+        '    if not config.data_source.startswith("dedup_"):\n        config.data_source = "hf"',
+        '    config.data_source = "hf"',
+        (f"{PROPERTY_TESTS}/test_data_presets.py::test_preset_keeps_the_callers_source_flavour",),
+    ),
+    Mutation(
+        "gpus-per-node-worker-count",
+        "src/llm/training/core/config.py",
+        "        if requested > 1 and requested > available:",
+        "        if requested > available:",
+        (f"{PROPERTY_TESTS}/test_distributed_config.py::test_gpus_per_node_is_a_worker_count_not_a_hardware_demand",),
+    ),
+    Mutation(
+        "unused-parallel-sizes-dp",
+        "src/llm/training/core/config.py",
+        '            "dp_size": {"3d"},',
+        "",
+        (
+            f"{PROPERTY_TESTS}/test_distributed_config.py::test_a_size_knob_warns_exactly_under_the_strategies_that_ignore_it",
+        ),
+    ),
+    Mutation(
+        "rouge-empty-keys",
+        "src/llm/evaluation/metrics/generation.py",
+        '            return {t.replace("rouge", "rouge-").lower(): 0.0 for t in self.rouge_types}',
+        "            return {}",
+        (
+            f"{PROPERTY_TESTS}/test_evaluation_properties.py::test_rouge_reports_zero_for_every_requested_dimension_on_empty_input",
+        ),
+    ),
+    Mutation(
+        "norm-registry-warmup",
+        "src/llm/core/registry.py",
+        "NORM_REGISTRY.set_warmup(ensure_norms_registered)",
+        "pass",
+        (f"{PROPERTY_TESTS}/test_runtime_registry.py::test_public_reads_see_the_builtins_from_a_cold_registry",),
+    ),
+    Mutation(
+        "model-size-quantized-branch",
+        "src/llm/quantization/ptq.py",
+        "        if isinstance(module, (GPTQQuantizedLinear, AWQQuantizedLinear)):",
+        "        if False:",
+        (f"{PROPERTY_TESTS}/test_quantized_model_size.py::test_every_quantized_layer_flavour_is_counted",),
+    ),
+    Mutation(
+        "model-size-4bit-weights",
+        "src/llm/quantization/ptq.py",
+        '            weights_per_byte = 2 if getattr(module, "bits", 4) == 4 else 1',
+        "            weights_per_byte = 1",
+        (f"{PROPERTY_TESTS}/test_quantized_model_size.py::test_four_bit_layers_report_true_weights_not_packed_bytes",),
+    ),
+    Mutation(
+        "normalize-stop-empty",
+        "src/llm/generation/eager.py",
+        "    filtered = [s for s in stop if s]",
+        "    filtered = list(stop)",
+        (f"{PROPERTY_TESTS}/test_eos_and_stop_sequences.py::test_stop_sequences_never_keep_an_empty_string",),
+    ),
+    Mutation(
+        "serializable-multi-element",
+        "src/llm/evaluation/runner.py",
+        "        if obj.numel() == 1:\n            return _to_serializable(obj.item())\n        return _to_serializable(obj.tolist())",
+        "        return _to_serializable(obj.item())",
+        (f"{PROPERTY_TESTS}/test_evaluation_properties.py::test_every_tensor_becomes_json_safe_whatever_its_shape",),
+    ),
+    Mutation(
+        "prefix-hash-int-ids",
+        "src/llm/serving/batch_engine.py",
+        '        return hashlib.sha256(array.array("i", tokens).tobytes()).hexdigest()',
+        "        return hashlib.sha256(bytes(tokens)).hexdigest()",
+        (f"{PROPERTY_TESTS}/test_prefix_token_hash.py::test_ids_past_the_byte_range_hash_without_crashing",),
+    ),
+    # --- round 3 ---------------------------------------------------------
+    Mutation(
+        "compat-hidden-act",
+        "src/llm/compat/weight_mapping.py",
+        '"mlp_activation": hf_config.get("hidden_act", "silu"),',
+        '"mlp_activation": "gelu",',
+        (f"{PROPERTY_TESTS}/test_compat_architecture.py::test_hidden_act_is_mapped_to_the_mlp_activation",),
+    ),
+    Mutation(
+        "compat-qwen-moe-unknown",
+        "src/llm/compat/weight_mapping.py",
+        'elif model_type in {"qwen2_moe", "qwen2moe", "qwen3", "qwen3_moe", "qwen3moe"}:',
+        "elif False:",
+        (f"{PROPERTY_TESTS}/test_compat_architecture.py::test_unsupported_qwen_variants_are_not_silently_mapped",),
+    ),
+    Mutation(
+        "compat-unsupported-sentinel",
+        "src/llm/compat/weight_mapping.py",
+        "    if architecture in _KNOWN_UNSUPPORTED:",
+        "    if False:",
+        (f"{PROPERTY_TESTS}/test_compat_architecture.py::test_unsupported_sentinels_refuse_a_weight_mapping",),
+    ),
+    Mutation(
+        "config-lr-alias",
+        "src/llm/training/core/config.py",
+        '        validation_alias=AliasChoices("lr", "learning_rate"),',
+        "",
+        (f"{PROPERTY_TESTS}/test_config_validation_round3.py::test_lr_accepts_both_spellings",),
+    ),
+    Mutation(
+        "config-data-max-seq-len",
+        "src/llm/training/core/config.py",
+        "    max_seq_len: int = Field(\n        512,\n        gt=0,",
+        "    max_seq_len: int = Field(\n        512,",
+        (f"{PROPERTY_TESTS}/test_config_validation_round3.py::test_data_max_seq_len_must_be_positive",),
+    ),
+    Mutation(
+        "config-rope-theta-finite",
+        "src/llm/models/config.py",
+        '        if not math.isfinite(value) or value <= 0.0:\n            raise ValueError(f"rope_theta must be a finite value > 0, got {value!r}")',
+        "        return value",
+        (
+            f"{PROPERTY_TESTS}/test_config_validation_round3.py::test_a_non_finite_or_non_positive_rope_theta_is_refused",
+        ),
+    ),
+    Mutation(
+        "config-num-kv-heads",
+        "src/llm/models/config.py",
+        "        if self.num_kv_heads is not None:",
+        "        if False:",
+        (f"{PROPERTY_TESTS}/test_config_validation_round3.py::test_num_kv_heads_is_validated_once_for_every_backend",),
+    ),
+    Mutation(
+        "scheduler-snapshot",
+        "src/llm/serving/scheduler.py",
+        "            return list(self.running)",
+        "            return self.running",
+        (f"{PROPERTY_TESTS}/test_serving_scheduler_round3.py::test_schedule_returns_a_snapshot_not_the_internal_list",),
+    ),
+    Mutation(
+        "tokenizer-empty-corpus",
+        "src/llm/runtime/tokenizer_factory.py",
+        "        if default_corpus is None:",
+        "        if not default_corpus:",
+        (f"{PROPERTY_TESTS}/test_tokenizer_and_gguf_round3.py::test_an_empty_explicit_corpus_stays_empty",),
+    ),
+    Mutation(
+        "gguf-alignment-spec",
+        "src/llm/export/gguf/writer.py",
+        "        if alignment < GGUF_DEFAULT_ALIGNMENT:",
+        "        if False:",
+        (f"{PROPERTY_TESTS}/test_tokenizer_and_gguf_round3.py::test_writer_alignment_must_match_the_spec",),
+    ),
+    Mutation(
+        "schemas-presence-penalty",
+        "src/llm/serving/schemas.py",
+        '    presence_penalty: float = Field(\n        0.0,\n        ge=-2.0,\n        le=2.0,\n        description="OpenAI-compatible per-presence penalty.",\n    )',
+        "",
+        (
+            f"{PROPERTY_TESTS}/test_export_and_serving_schemas_round3.py::test_every_generation_endpoint_accepts_presence_penalty",
+        ),
+    ),
+    Mutation(
+        "export-wrapper-use-cache",
+        "src/llm/export/_wrapper.py",
+        "        output = self.model(input_ids, use_cache=False)",
+        "        output = self.model(input_ids, use_cache=True)",
+        (
+            f"{PROPERTY_TESTS}/test_export_and_serving_schemas_round3.py::test_the_export_wrapper_forces_use_cache_false_and_unwraps",
+        ),
+    ),
+    Mutation(
+        "cli-migrate-ckpt-registration",
+        "src/llm/cli/main.py",
+        '@app.command("migrate-ckpt", help="Convert legacy v0.0.5 checkpoints to the v2 layout.")',
+        '@app.command("migrate-ckpt-legacy", help="Convert legacy v0.0.5 checkpoints to the v2 layout.")',
+        (f"{PROPERTY_TESTS}/test_cli_registration_round3.py::test_every_documented_root_command_answers_help",),
+    ),
+    # --- round 4 ---------------------------------------------------------
+    Mutation(
+        "config-log-interval",
+        "src/llm/training/core/config.py",
+        "    log_interval: int = Field(10, gt=0)",
+        "    log_interval: int = 10",
+        (f"{PROPERTY_TESTS}/test_config_guards_round4.py::test_log_interval_and_prefetch_factor_must_be_positive",),
+    ),
+    Mutation(
+        "ppo-response-budget",
+        "src/llm/training/core/config.py",
+        "        if self.response_max_len <= 0:",
+        "        if False:",
+        (f"{PROPERTY_TESTS}/test_config_guards_round4.py::test_ppo_response_budget_must_be_positive",),
+    ),
+    Mutation(
+        "ppo-kl-coef-warning",
+        "src/llm/training/core/config.py",
+        '        if not self.use_ref_model and "kl_coef" in self.model_fields_set:',
+        "        if False:",
+        (f"{PROPERTY_TESTS}/test_config_guards_round4.py::test_kl_coef_warns_only_without_a_reference_model",),
+    ),
+    Mutation(
+        "data-hf-knobs-warning",
+        "src/llm/training/core/config.py",
+        '        if self.data_source in ("hf", "dedup_hf"):',
+        "        if True:",
+        (f"{PROPERTY_TESTS}/test_config_guards_round4.py::test_hf_only_knobs_warn_on_a_non_hf_source",),
+    ),
+    Mutation(
+        "data-hash-algo-pattern",
+        "src/llm/training/core/config.py",
+        'pattern=r"^[a-z0-9]+([_-][a-z0-9]+)*$",',
+        'pattern="^[a-z0-9_]+$",',
+        (f"{PROPERTY_TESTS}/test_config_guards_round4.py::test_every_hashlib_algorithm_name_is_accepted",),
+    ),
+    Mutation(
+        "optimization-inert-groups",
+        "src/llm/training/core/config.py",
+        '            "use_compile": ("compile_mode", "compile_dynamic"),',
+        '            # "use_compile": ("compile_mode", "compile_dynamic"),',
+        (f"{PROPERTY_TESTS}/test_config_guards_round4.py::test_optimization_suboptions_warn_when_their_switch_is_off",),
+    ),
+    Mutation(
+        "peft-bitfit-inert-group",
+        "src/llm/training/core/config.py",
+        '            "use_bitfit": ("bitfit_target_modules",),',
+        "",
+        (f"{PROPERTY_TESTS}/test_config_guards_round4.py::test_peft_suboptions_warn_when_their_switch_is_off",),
+    ),
+    Mutation(
+        "config-legacy-alias-choices",
+        "src/llm/training/core/config.py",
+        'AliasChoices("lr", "learning_rate")',
+        'AliasChoices("lr")',
+        (
+            f"{PROPERTY_TESTS}/test_core_and_alias_round4.py::test_the_legacy_learning_rate_spelling_survives_config_validation",
+        ),
+    ),
+    Mutation(
+        "data-window-vs-model-context",
+        "src/llm/training/train.py",
+        "    if config.data.max_seq_len > config.model.max_seq_len:",
+        "    if False:",
+        (
+            f"{PROPERTY_TESTS}/test_config_guards_round4.py::test_a_data_window_longer_than_the_model_context_is_refused",
+        ),
+    ),
+    Mutation(
+        "schemas-max-completion-fold",
+        "src/llm/serving/schemas.py",
+        "        if self.max_completion_tokens is not None:",
+        "        if False:",
+        (f"{PROPERTY_TESTS}/test_schemas_and_fingerprint_round4.py::test_the_new_spelling_wins_and_is_never_dropped",),
+    ),
+    Mutation(
+        "fingerprint-partial-descriptor",
+        "src/llm/data/sources.py",
+        "    if isinstance(func, functools.partial):",
+        "    if False:",
+        (
+            f"{PROPERTY_TESTS}/test_schemas_and_fingerprint_round4.py::test_the_descriptor_is_stable_and_address_free",
+            f"{PROPERTY_TESTS}/test_schemas_and_fingerprint_round4.py::test_partials_with_different_arguments_have_different_descriptors",
+        ),
+    ),
+    Mutation(
+        "mlp-norm-dtype-move",
+        "src/llm/core/mlp.py",
+        "                        moved_norm = self.norm.to(device=device, dtype=dtype)",
+        "                        moved_norm = self.norm",
+        (f"{PROPERTY_TESTS}/test_core_and_alias_round4.py::test_a_provided_norm_instance_is_moved_to_the_model_dtype",),
+    ),
+    Mutation(
+        "block-none-kv-guard",
+        "src/llm/core/transformer_block.py",
+        "            return output, current_kv",
+        '            if current_kv is None:\n                raise RuntimeError("use_cache=True requires the attention KV tuple")\n            return output, current_kv',
+        (f"{PROPERTY_TESTS}/test_core_and_alias_round4.py::test_a_backend_that_manages_its_own_cache_may_return_none",),
+    ),
+    # --- round 5 ---------------------------------------------------------
+    Mutation(
+        "sparse-config-validation",
+        "src/llm/models/config.py",
+        "            builder = _SPARSE_BUILDERS.get(kind)",
+        "            builder = None",
+        (
+            f"{PROPERTY_TESTS}/test_config_and_core_guards_round5.py::test_sparse_attention_parameters_are_validated_at_config_time",
+        ),
+    ),
+    Mutation(
+        "rope-odd-head-dim",
+        "src/llm/core/rope.py",
+        "        if dim % 2 != 0:",
+        "        if False:",
+        (f"{PROPERTY_TESTS}/test_config_and_core_guards_round5.py::test_rope_rejects_odd_head_dimensions",),
+    ),
+    Mutation(
+        "sequence-penalty-fields",
+        "src/llm/serving/schemas.py",
+        "    presence_penalty: float = 0.0",
+        "",
+        (f"{PROPERTY_TESTS}/test_config_and_core_guards_round5.py::test_sequence_carries_the_penalty_and_stop_fields",),
+    ),
+    Mutation(
+        "sampler-empty-guard",
+        "src/llm/data/modules/map_base.py",
+        "        if len(train_sampler) == 0:",
+        "        if False:",
+        (f"{PROPERTY_TESTS}/test_config_and_core_guards_round5.py::test_an_empty_train_sampler_fails_loudly",),
+    ),
+    Mutation(
+        "ddp-cpu-warning",
+        "src/llm/training/distributed/parallel.py",
+        '        if parallel_strategy in ("ddp", "fsdp") and world_size > 1:',
+        "        if False:",
+        (f"{PROPERTY_TESTS}/test_config_and_core_guards_round5.py::test_ddp_fsdp_on_cpu_warns_when_ranks_are_lost",),
+    ),
+    Mutation(
+        "eval-interval-boundary",
+        "src/llm/training/core/callbacks.py",
+        "        if eval_interval < 1:",
+        "        if False:",
+        (f"{PROPERTY_TESTS}/test_config_and_core_guards_round5.py::test_evaluation_callback_refuses_a_zero_interval",),
+    ),
+    Mutation(
+        "export-input-shape-clamp",
+        "src/llm/export/_wrapper.py",
+        "    return batch_size, min(seq_len, capacity)",
+        "    return shape",
+        (
+            f"{PROPERTY_TESTS}/test_config_and_core_guards_round5.py::test_export_input_shape_is_clamped_to_the_model_context",
+        ),
+    ),
+    Mutation(
+        "chat-empty-generation-prefix",
+        "src/llm/serving/chat_template.py",
+        "    gp = DEFAULT_CHAT_GENERATION_PREFIX if generation_prefix is None else generation_prefix",
+        "    gp = generation_prefix or DEFAULT_CHAT_GENERATION_PREFIX",
+        (
+            f"{PROPERTY_TESTS}/test_serving_chat_and_tokenizer_round5.py::test_an_explicit_empty_chat_prefix_is_honoured",
+        ),
+    ),
+    Mutation(
+        "printable-corpus-specials",
+        "src/llm/runtime/tokenizer_factory.py",
+        "        return SimpleCharacterTokenizer(DEFAULT_SIMPLE_CORPUS)",
+        "        import string\n\n        return SimpleCharacterTokenizer([string.printable])",
+        (
+            f"{PROPERTY_TESTS}/test_serving_chat_and_tokenizer_round5.py::test_the_printable_corpus_tokenizer_can_stop_generation",
+        ),
+    ),
+    Mutation(
+        "decoder-kwargs-norm-first",
+        "src/llm/runtime/model_factory.py",
+        '        "norm_first": config.norm_first,',
+        '        "norm_first": True,',
+        (
+            f"{PROPERTY_TESTS}/test_flags_mla_import_round5.py::test_every_model_defining_flag_reaches_the_decoder_kwargs",
+        ),
+    ),
+    Mutation(
+        "mla-latent-projection-dims",
+        "src/llm/core/attn/mla.py",
+        "        self.latent_v_proj = nn.Linear(hidden_size, self.latent_dim, bias=bias, **factory_kwargs)",
+        "        self.latent_v_proj = nn.Linear(self.latent_dim, hidden_size, bias=bias, **factory_kwargs)",
+        (
+            f"{PROPERTY_TESTS}/test_flags_mla_import_round5.py::test_mla_latent_projections_compress_and_restore_the_hidden_size",
+        ),
+    ),
+    Mutation(
+        "decoder-kv-cache-import",
+        "src/llm/models/decoder.py",
+        "from llm.core.kv_cache import KVCache",
+        "KVCache = None  # type: ignore[assignment]",
+        (
+            f"{PROPERTY_TESTS}/test_flags_mla_import_round5.py::test_kv_cache_is_importable_at_runtime_from_the_decoder_module",
+        ),
+    ),
+    # --- round 6 ---------------------------------------------------------
+    Mutation(
+        "sparse-with-flash-attn",
+        "src/llm/models/decoder.py",
+        '        if attn_sparse is not None and attn_impl == "flash_attn":',
+        "        if False:",
+        (
+            f"{PROPERTY_TESTS}/test_config_and_peft_round6.py::test_a_sparse_scheme_requires_a_backend_that_honours_the_mask",
+        ),
+    ),
+    Mutation(
+        "tokenizer-vocab-overrun",
+        "src/llm/training/train.py",
+        "    if actual > config.model.vocab_size:",
+        "    if False:",
+        (
+            f"{PROPERTY_TESTS}/test_config_and_peft_round6.py::test_a_tokenizer_larger_than_the_model_vocabulary_is_refused",
+        ),
+    ),
+    Mutation(
+        "peft-zero-adapter-refusal",
+        "src/llm/core/peft/registry.py",
+        "    if not has_adaptable_layer:",
+        "    if False:",
+        (
+            f"{PROPERTY_TESTS}/test_config_and_peft_round6.py::test_apply_peft_refuses_a_model_where_the_method_adapts_nothing",
+        ),
+    ),
+    Mutation(
+        "rope-scalar-start-pos",
+        "src/llm/core/attn/mha.py",
+        "            if start_pos.ndim == 0:",
+        "            if False:",
+        (f"{PROPERTY_TESTS}/test_config_and_peft_round6.py::test_rope_positions_handle_an_int_or_scalar_tensor_start",),
+    ),
+    Mutation(
+        "adalora-qr-low-precision",
+        "src/llm/core/adalora.py",
+        "    if matrix.dtype in (torch.float16, torch.bfloat16):",
+        "    if False:",
+        (f"{PROPERTY_TESTS}/test_config_and_peft_round6.py::test_orthonormalization_works_in_low_precision",),
+    ),
+    Mutation(
+        "adalora-orth-reg-raw-params",
+        "src/llm/core/adalora.py",
+        "        P = self.lora_P  # noqa: N806\n        Q = self.lora_Q  # noqa: N806",
+        "        P = self._orthonormalized_P()  # noqa: N806\n        Q = self._orthonormalized_Q()  # noqa: N806",
+        (f"{PROPERTY_TESTS}/test_config_and_peft_round6.py::test_orth_reg_loss_penalises_the_raw_parameters",),
+    ),
+    Mutation(
+        "eager-eos-halt",
+        "src/llm/generation/eager.py",
+        "        if eos_ids and token_id in eos_ids:",
+        "        if False:",
+        (f"{PROPERTY_TESTS}/test_generation_round6.py::test_eager_stream_halts_on_eos_and_excludes_the_junk_after_it",),
+    ),
+    Mutation(
+        "batch-zero-budget-stop",
+        "src/llm/generation/eager.py",
+        '            generated_part = ""',
+        "",
+        (
+            f"{PROPERTY_TESTS}/test_generation_round6.py::test_a_zero_token_budget_with_a_stop_sequence_returns_the_prompt",
+        ),
+    ),
+    Mutation(
+        "generation-engine-window",
+        "src/llm/serving/routers/generate.py",
+        "    if prompt_len + max_new_tokens > budget:",
+        "    if False:",
+        (f"{PROPERTY_TESTS}/test_generation_round6.py::test_generation_bounds_cover_the_engine_window",),
+    ),
+    Mutation(
+        "factory-builder-signature",
+        "src/llm/runtime/model_factory.py",
+        "            if all(arg in params for arg in ModelFactory._DECODER_SHAPE_ARGS):",
+        "            if False:",
+        (f"{PROPERTY_TESTS}/test_factory_and_import_round6.py::test_factory_shapes_kwargs_to_the_registered_builder",),
+    ),
+    Mutation(
+        "engine-tensorboard-import",
+        "src/llm/training/core/engine.py",
+        "from llm.data.base import BaseDataModule",
+        "import tensorboard\n\nfrom llm.data.base import BaseDataModule",
+        (
+            f"{PROPERTY_TESTS}/test_factory_and_import_round6.py::test_the_training_engine_imports_without_tensorboard_installed",
+        ),
+    ),
+    # --- round 7 ---------------------------------------------------------
+    Mutation(
+        "advantages-population-std",
+        "src/llm/training/rlhf/rollout_buffer.py",
+        "            std = all_advantages.std(unbiased=False) + 1e-8",
+        "            std = all_advantages.std() + 1e-8",
+        (
+            f"{PROPERTY_TESTS}/test_rlhf_config_round7.py::test_advantage_normalization_stays_finite_for_a_single_element",
+        ),
+    ),
+    Mutation(
+        "plateau-needs-validation-warning",
+        "src/llm/training/core/config.py",
+        '        if self.scheduler_type == "plateau" and not self.run_validation:',
+        "        if False:",
+        (f"{PROPERTY_TESTS}/test_rlhf_config_round7.py::test_plateau_schedule_warns_without_validation",),
+    ),
+    Mutation(
+        "kl-shifted-state-mask",
+        "src/llm/training/rlhf/ppo_trainer.py",
+        "        state_mask = response_mask[:, 1:]\n        kl = (kl[:, :-1] * state_mask).sum() / state_mask.sum().clamp(min=1)",
+        "        state_mask = response_mask\n        kl = (kl * state_mask).sum() / state_mask.sum().clamp(min=1)",
+        (f"{PROPERTY_TESTS}/test_rlhf_config_round7.py::test_kl_masks_the_states_that_predict_response_tokens",),
+    ),
+    Mutation(
+        "qat-resume-signature",
+        "src/llm/training/core/engine.py",
+        '        if getattr(training_cfg, "use_qat", False):',
+        "        if False:",
+        (f"{PROPERTY_TESTS}/test_rlhf_config_round7.py::test_a_qat_resume_records_the_quantizer_signature",),
+    ),
+    Mutation(
+        "rms-norm-fp32-accumulation",
+        "src/llm/core/rms_norm.py",
+        "        mean_square = torch.mean(hidden_states.float().pow(2), dim=dims_to_normalize, keepdim=True)",
+        "        mean_square = torch.mean(hidden_states.pow(2), dim=dims_to_normalize, keepdim=True)",
+        (f"{PROPERTY_TESTS}/test_core_quant_round7.py::test_rms_norm_does_not_collapse_large_half_precision_inputs",),
+    ),
+    Mutation(
+        "reward-model-fully-masked",
+        "src/llm/training/tasks/reward_task.py",
+        "            if int((seq_lengths < 0).sum()):",
+        "            if False:",
+        (f"{PROPERTY_TESTS}/test_core_quant_round7.py::test_reward_model_refuses_a_fully_masked_row",),
+    ),
+    Mutation(
+        "awq-nonfinite-weights",
+        "src/llm/quantization/awq.py",
+        "        if weight.numel() and not torch.isfinite(weight).all():",
+        "        if False:",
+        (f"{PROPERTY_TESTS}/test_core_quant_round7.py::test_quantizers_refuse_non_finite_weights",),
+    ),
+    Mutation(
+        "gptq-effective-group-clamp",
+        "src/llm/quantization/gptq.py",
+        "        gs = min(self.config.group_size, self.in_features)",
+        "        gs = self.config.group_size",
+        (
+            f"{PROPERTY_TESTS}/test_core_quant_round7.py::test_group_size_is_validated_against_the_effective_clamped_group",
+        ),
+    ),
+    Mutation(
+        "gptq-forward-input-dtype",
+        "src/llm/quantization/_gptq_layer.py",
+        "        return out.to(dtype)",
+        "        return out",
+        (f"{PROPERTY_TESTS}/test_core_quant_round7.py::test_a_quantized_forward_returns_the_input_dtype",),
+    ),
+    Mutation(
+        "sdpa-float-additive-mask",
+        "src/llm/core/attn/sdpa.py",
+        "            elif attn_mask.dtype.is_floating_point:",
+        "            elif False:",
+        (f"{PROPERTY_TESTS}/test_core_quant_round7.py::test_a_float_additive_mask_matches_its_boolean_equivalent",),
+    ),
+    Mutation(
+        "mlp-plugin-signature-filter",
+        "src/llm/core/transformer_block.py",
+        "        if accepted and not any(p.kind is inspect.Parameter.VAR_KEYWORD for p in accepted.values()):",
+        "        if False:",
+        (f"{PROPERTY_TESTS}/test_plugin_kwargs_round7.py::test_a_narrow_mlp_plugin_builds_a_block",),
+    ),
+    # --- round 8 ---------------------------------------------------------
+    Mutation(
+        "shard-key-zero-workers",
+        "src/llm/data/stream_state.py",
+        "        if num_workers < 1:",
+        "        if False:",
+        (f"{PROPERTY_TESTS}/test_pe_and_shard_round8.py::test_a_zero_worker_count_cannot_form_a_shard_key",),
+    ),
+    Mutation(
+        "serving-config-bounds",
+        "src/llm/serving/config.py",
+        '    max_concurrent_requests: int = Field(4, ge=1, description="Max concurrent inference requests")',
+        "    max_concurrent_requests: int = 4",
+        (f"{PROPERTY_TESTS}/test_config_validation_round8.py::test_serving_numeric_knobs_are_bounded",),
+    ),
+    Mutation(
+        "mla-rejects-kv-heads",
+        "src/llm/core/attn/mla.py",
+        "        if num_kv_heads is not None and num_kv_heads != num_heads:",
+        "        if False:",
+        (f"{PROPERTY_TESTS}/test_config_validation_round8.py::test_mla_refuses_kv_heads_it_cannot_implement",),
+    ),
+    Mutation(
+        "registry-impl-keys",
+        "src/llm/models/config.py",
+        "        if self.norm_impl not in NORM_REGISTRY.names():",
+        "        if False:",
+        (f"{PROPERTY_TESTS}/test_config_validation_round8.py::test_registry_backed_model_config_keys_are_validated",),
+    ),
+    Mutation(
+        "stop-list-cap",
+        "src/llm/serving/schemas.py",
+        "        if len(value) > MAX_STOP_STRINGS:",
+        "        if False:",
+        (f"{PROPERTY_TESTS}/test_config_validation_round8.py::test_more_than_four_stop_sequences_are_refused",),
+    ),
+    Mutation(
+        "yaml-unknown-keys",
+        "src/llm/training/core/config.py",
+        "        unknown = [key for key in mapping if key not in known]",
+        "        unknown = []",
+        (f"{PROPERTY_TESTS}/test_config_validation_round8.py::test_unknown_yaml_keys_are_rejected_with_context",),
+    ),
+    Mutation(
+        "pe-odd-hidden-size",
+        "src/llm/core/positional_encoding.py",
+        "            pe[0, :, 1::2] = torch.cos(position * div_term[: hidden_size // 2])",
+        "            pe[0, :, 1::2] = torch.cos(position * div_term)",
+        (f"{PROPERTY_TESTS}/test_pe_and_shard_round8.py::test_sinusoidal_pe_handles_odd_hidden_sizes",),
+    ),
+    Mutation(
+        "pe-non-persistent-buffer",
+        "src/llm/core/positional_encoding.py",
+        '            self.register_buffer("pe", pe, persistent=False)',
+        '            self.register_buffer("pe", pe)',
+        (f"{PROPERTY_TESTS}/test_pe_and_shard_round8.py::test_the_sine_table_is_not_persisted",),
+    ),
+    Mutation(
+        "perplexity-ignore-index",
+        "src/llm/evaluation/metrics/perplexity.py",
+        '            loss = functional.cross_entropy(logits, labels, reduction="mean", ignore_index=self.ignore_index)',
+        '            loss = functional.cross_entropy(logits, labels, reduction="mean")',
+        (f"{PROPERTY_TESTS}/test_perplexity_round8.py::test_ignore_index_masks_padded_targets",),
+    ),
+    Mutation(
+        "perplexity-all-ignored-inf",
+        "src/llm/evaluation/metrics/perplexity.py",
+        "        if self.ignore_index is not None and labels.numel() > 0 and bool((labels == self.ignore_index).all().item()):",
+        "        if False:",
+        (f"{PROPERTY_TESTS}/test_perplexity_round8.py::test_an_all_ignored_batch_reports_inf_not_nan",),
+    ),
+    Mutation(
+        "q4-0-negative-reciprocal",
+        "src/llm/export/gguf/quant.py",
+        "        return np.where(scale != 0, 1.0 / scale, 0.0)",
+        "        return np.where(scale > 0, 1.0 / scale, 0.0)",
+        (f"{PROPERTY_TESTS}/test_gguf_quant_round8.py::test_the_reciprocal_handles_negative_scales",),
+    ),
+)
+
+
+@dataclass(frozen=True)
+class Guard:
+    name: str
+    source: str
+    fixed: str
+    broken: str
+    test: str
+
+
+def _load_guards() -> dict[str, Guard]:
+    """Load the guard table without importing ``scripts`` as a package."""
+    path = REPO_ROOT / "scripts" / "verify_guards.py"
+    module = types.ModuleType("_verify_guards")
+    module.__file__ = str(path)
+    sys.modules[module.__name__] = module
+    exec(compile(path.read_text(encoding="utf-8"), str(path), "exec"), module.__dict__)  # noqa: S102 - repo-local dev tool
+    guards = module.GUARDS  # type: ignore[attr-defined]
+    return {guard.name: Guard(guard.name, guard.source, guard.fixed, guard.broken, guard.test) for guard in guards}
+
+
+def _dirty_src_files() -> set[str]:
+    """Repo-relative paths under ``src/`` with uncommitted changes.
+
+    Other agents may be working in the shared tree, so a dirty file is not a
+    reason to abort the whole run: it is a reason to SKIP the guards that touch
+    it. Restoring a mutation we did not make would discard someone else's work.
+    """
+    completed = subprocess.run(  # noqa: S603 - fixed argv
+        [shutil.which("git") or "git", "status", "--porcelain", "--", "src/"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    dirty: set[str] = set()
+    for line in completed.stdout.splitlines():
+        if line.strip():
+            dirty.add(line[3:].strip())
+    return dirty
+
+
+def _run(nodes: tuple[str, ...]) -> int:
+    completed = subprocess.run(  # noqa: S603 - fixed argv, repo-relative paths
+        [sys.executable, "-m", "pytest", *nodes, "-q", "--tb=no", "-p", "no:cacheprovider"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        timeout=600,
+    )
+    return completed.returncode
+
+
+def _verify(guard: Guard, nodes: tuple[str, ...]) -> str:
+    path = REPO_ROOT / guard.source
+    original = path.read_text(encoding="utf-8")
+    if guard.fixed not in original:
+        return "STALE (anchor no longer present)"
+    # ``verify_guards.py`` replaces the FIRST occurrence; mirror that exactly and
+    # note when the anchor is not unique, rather than refusing to check it.
+    occurrences = original.count(guard.fixed)
+    note = f" (first of {occurrences} anchors)" if occurrences > 1 else ""
+
+    mutated = original.replace(guard.fixed, guard.broken, 1)
+    try:
+        path.write_text(mutated, encoding="utf-8")
+        verdict = "RED (property test fires)" if _run(nodes) != 0 else "GREEN (property test is blind)"
+        return verdict + note
+    finally:
+        path.write_text(original, encoding="utf-8")
+        if path.read_text(encoding="utf-8") != original:  # pragma: no cover - catastrophic guard
+            raise SystemExit(f"FATAL: could not restore {guard.source}; restore it from git before continuing")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--only", nargs="+", metavar="NAME", help="Guards to run (substring match).")
+    parser.add_argument("--list", action="store_true", help="List the guard -> property-test mapping.")
+    args = parser.parse_args()
+
+    guards = _load_guards()
+    custom = {mutation.name: mutation for mutation in CUSTOM_MUTATIONS}
+    selected = [name for name in (*MAPPING, *custom) if not args.only or any(token in name for token in args.only)]
+    if args.list:
+        for name in selected:
+            tests = MAPPING[name] if name in MAPPING else custom[name].tests
+            print(f"{name:36} -> {', '.join(tests)}")
+        print(
+            f"\n{sum(1 for name in selected if name in MAPPING)} guard mappings, "
+            f"{sum(1 for name in selected if name in custom)} custom mutations "
+            f"(of {len(guards)} guards, {len(custom)} custom)"
+        )
+        return 0
+    if not selected:
+        print(f"no mutation matched {args.only!r}", file=sys.stderr)
+        return 2
+    baseline_dirty = _dirty_src_files()
+
+    def _entry(name: str) -> Guard:
+        if name in MAPPING:
+            return guards[name]
+        mutation = custom[name]
+        return Guard(mutation.name, mutation.source, mutation.fixed, mutation.broken, "")
+
+    skipped = sorted({name for name in selected if _entry(name).source in baseline_dirty})
+    runnable = [name for name in selected if name not in skipped]
+    if not runnable:
+        print("every selected mutation's source has uncommitted changes; nothing to run", file=sys.stderr)
+        return 2
+
+    width = max(len(name) for name in selected)
+    print(f"{'mutation':{width}}  verdict")
+    print("-" * (width + 40))
+    blind: list[str] = []
+    for name in selected:
+        if name in skipped:
+            print(f"{name:{width}}  SKIPPED (source has uncommitted changes)")
+            continue
+        nodes = MAPPING[name] if name in MAPPING else custom[name].tests
+        verdict = _verify(_entry(name), nodes)
+        print(f"{name:{width}}  {verdict}")
+        if not verdict.startswith("RED"):
+            blind.append(name)
+
+    print()
+    unexpected = _dirty_src_files() - baseline_dirty
+    if unexpected:
+        print(
+            f"FATAL: these src files became dirty during the run (a mutation was not restored): {sorted(unexpected)}",
+            file=sys.stderr,
+        )
+        return 2
+    if blind:
+        print(f"{len(blind)} property test(s) stayed green under their mutation: {blind}", file=sys.stderr)
+        return 1
+    message = f"all {len(runnable)} mutations are detected by the property tests"
+    if skipped:
+        message += f" ({len(skipped)} skipped: source has uncommitted changes)"
+    print(message)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

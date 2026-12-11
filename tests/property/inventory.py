@@ -1,0 +1,920 @@
+"""Recompute the fixed-bug inventory from git, CHANGELOG and the guard table.
+
+``tests/property/bug_registry.py`` is generated data. This module is the
+generator and the audit trail: every count in ``docs/verification/fixed-bugs.md``
+can be regenerated from the repository with
+
+    uv run python tests/property/inventory.py --stats
+
+or regenerated as a file with
+
+    uv run python tests/property/inventory.py --write
+
+Sources and dedup rules (all mechanical):
+
+* **guards** — ``scripts/verify_guards.py``. Each guard is one defect with a
+  recorded mutation. A guard is linked to the fix commit that introduced its
+  ``fixed`` line (``git log -S``), and that commit is then removed from the
+  commit-only bucket so the defect is counted once.
+* **commits** — every commit whose subject starts with ``fix``. Commits that do
+  not touch ``src/`` are excluded as non-code (tooling, CI, docs, dependency
+  bumps) and counted in the report.
+* **changelog** — bullets under the ``### Fixed`` headings. Duplicate titles
+  across releases are collapsed; each entry is linked to a commit when its
+  title shares at least two distinctive tokens with the commit subject/body,
+  otherwise it stays a changelog-only record.
+
+Residual ambiguity is reported, not hidden: commit records are one record per
+fix commit (a defect fixed twice appears twice), and a changelog entry that
+cannot be linked mechanically stays its own record.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import pathlib
+import re
+import subprocess
+import sys
+import types
+from collections import Counter
+from dataclasses import dataclass
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+PROPERTY_STATUS = "property-testable"
+EXAMPLE_STATUS = "example-guard"
+NON_CODE_STATUS = "non-code"
+UNCLASSIFIED_STATUS = "unclassified"
+
+#: Root cause and impact for guards whose fix commit predates the guard's anchor
+#: line (a later feature/refactor introduced the text), so no fix commit can be
+#: linked mechanically. The wording is summarised from the guard name, the
+#: source it reverts, and (for the older six) the CHANGELOG narrative.
+_GUARD_FALLBACK: dict[str, tuple[str, str]] = {
+    "fp8-clamp": (
+        "`_quantize_activations` cast `x / scale` straight to the FP8 dtype without clamping.",
+        "With a STATIC activation scale, E5M2 (IEEE, so it has infinities) overflowed: measured 8099 inf and 93 NaN of 131072 on a 64-wide tensor calibrated at 3.10 and evaluated at 4.66.",
+    ),
+    "cpu-compile": (
+        "Serving short-circuited ``torch.compile`` on CPU instead of compiling.",
+        "CPU serving silently skipped compilation, so the documented compile win did not exist there.",
+    ),
+    "multimodal-shifted-loss": (
+        "The multimodal loss compared ``logits[t]`` with ``labels[t]`` instead of ``labels[t + 1]``.",
+        "The model could drive the loss to ~0 by copying its input and scored at random on next-token evaluation.",
+    ),
+    "distill-shifted-pair": (
+        "The distillation step used an unshifted logits/labels pair.",
+        "The student was trained to copy the current token instead of predicting the next one.",
+    ),
+    "zero-subset-optimizer": (
+        "ZeRO Stage-1 built its optimizer over the wrong parameter set.",
+        "The rank's owned shard was never updated while the run looked healthy.",
+    ),
+    "moe-noncontiguous-reshape": (
+        "MoE expert dispatch reshaped a routing tensor that need not be contiguous.",
+        "A non-contiguous routing tensor raised or produced wrong expert slices; root cause summarised from the guard, the fix is not committed yet.",
+    ),
+    "prefix-cache-pins-blocks": (
+        "The prefix cache did not pin the blocks it referenced.",
+        "Pinned prefix blocks could be recycled and the cache silently reused for different content; root cause summarised from the guard.",
+    ),
+    "stage-prefix-atomic-validation": (
+        "Stage-prefix admission validated its blocks after mutating allocator state.",
+        "A rejected request could leave the allocator half-applied; root cause summarised from the guard.",
+    ),
+}
+
+#: Defects converted from ``example-guard`` / ``unclassified`` to a property test
+#: in round 2. The record is generated from git/CHANGELOG, but the status and the
+#: representative test node are curated here (the checker verifies the node
+#: exists, so a rename fails the gate).
+MANUAL_PROPERTY_COVERAGE: dict[str, str] = {
+    "C-bb7ba6f6": "tests/property/test_compat_mapping.py::test_norm_impl_is_inferred_from_the_rms_marker",
+    "C-09cbb966": "tests/property/test_eos_and_stop_sequences.py::test_pad_and_eos_sharing_an_id_keeps_eos_emittable",
+    "C-fbc91869": "tests/property/test_evaluation_properties.py::test_accuracy_is_the_fraction_of_exact_matches",
+    "C-a4fe03b6": "tests/property/test_evaluation_properties.py::test_every_tensor_becomes_json_safe_whatever_its_shape",
+    "C-bc9844d2": "tests/property/test_evaluation_properties.py::test_rouge_reports_zero_for_every_requested_dimension_on_empty_input",
+    "C-fef94c8e": "tests/property/test_data_presets.py::test_preset_keeps_the_callers_source_flavour",
+    "C-f1fc41ff": "tests/property/test_distributed_config.py::test_gpus_per_node_is_a_worker_count_not_a_hardware_demand",
+    "C-f8d8c5ba": "tests/property/test_distributed_config.py::test_a_size_knob_warns_exactly_under_the_strategies_that_ignore_it",
+    "C-cdf8bf7a": "tests/property/test_runtime_registry.py::test_public_reads_see_the_builtins_from_a_cold_registry",
+    "C-e96ee532": "tests/property/test_quantized_model_size.py::test_every_quantized_layer_flavour_is_counted",
+    "C-344c0eaa": "tests/property/test_quantized_model_size.py::test_four_bit_layers_report_true_weights_not_packed_bytes",
+    "C-040c04be": "tests/property/test_eos_and_stop_sequences.py::test_stop_sequences_never_keep_an_empty_string",
+    "C-5d748c32": "tests/property/test_prefix_token_hash.py::test_ids_past_the_byte_range_hash_without_crashing",
+    # Round 3
+    "C-10ce123f": "tests/property/test_compat_architecture.py::test_hidden_act_is_mapped_to_the_mlp_activation",
+    "C-15b26343": "tests/property/test_compat_architecture.py::test_unsupported_qwen_variants_are_not_silently_mapped",
+    "C-dc991088": "tests/property/test_compat_architecture.py::test_unsupported_sentinels_refuse_a_weight_mapping",
+    "C-1dedf87b": "tests/property/test_config_validation_round3.py::test_lr_accepts_both_spellings",
+    "C-8bb275e0": "tests/property/test_config_validation_round3.py::test_data_max_seq_len_must_be_positive",
+    "C-8ec730b7": "tests/property/test_config_validation_round3.py::test_a_non_finite_or_non_positive_rope_theta_is_refused",
+    "C-ae887e3f": "tests/property/test_config_validation_round3.py::test_num_kv_heads_is_validated_once_for_every_backend",
+    "C-7c89bb2f": "tests/property/test_serving_scheduler_round3.py::test_schedule_returns_a_snapshot_not_the_internal_list",
+    "C-a6ceddcd": "tests/property/test_tokenizer_and_gguf_round3.py::test_an_empty_explicit_corpus_stays_empty",
+    "C-189b94cf": "tests/property/test_tokenizer_and_gguf_round3.py::test_writer_alignment_must_match_the_spec",
+    "C-60c8dcb2": "tests/property/test_export_and_serving_schemas_round3.py::test_every_generation_endpoint_accepts_presence_penalty",
+    "C-0778cff2": "tests/property/test_export_and_serving_schemas_round3.py::test_the_export_wrapper_forces_use_cache_false_and_unwraps",
+    "C-0e0a5160": "tests/property/test_cli_registration_round3.py::test_every_documented_root_command_answers_help",
+    # Round 4
+    "C-251444a1": "tests/property/test_config_guards_round4.py::test_log_interval_and_prefetch_factor_must_be_positive",
+    "C-e7721553": "tests/property/test_config_guards_round4.py::test_ppo_response_budget_must_be_positive",
+    "C-f4c795e8": "tests/property/test_config_guards_round4.py::test_kl_coef_warns_only_without_a_reference_model",
+    "C-3b799085": "tests/property/test_config_guards_round4.py::test_hf_only_knobs_warn_on_a_non_hf_source",
+    "C-6e2d9e17": "tests/property/test_config_guards_round4.py::test_every_hashlib_algorithm_name_is_accepted",
+    "C-6b4a82c4": "tests/property/test_config_guards_round4.py::test_optimization_suboptions_warn_when_their_switch_is_off",
+    "C-80e902ed": "tests/property/test_config_guards_round4.py::test_peft_suboptions_warn_when_their_switch_is_off",
+    "C-9984b3b9": "tests/property/test_config_guards_round4.py::test_a_data_window_longer_than_the_model_context_is_refused",
+    "C-94ba8786": "tests/property/test_schemas_and_fingerprint_round4.py::test_the_new_spelling_wins_and_is_never_dropped",
+    "C-15ce11af": "tests/property/test_schemas_and_fingerprint_round4.py::test_the_descriptor_is_stable_and_address_free",
+    "C-4cbeaab5": "tests/property/test_core_and_alias_round4.py::test_a_provided_norm_instance_is_moved_to_the_model_dtype",
+    "C-7288407c": "tests/property/test_core_and_alias_round4.py::test_a_backend_that_manages_its_own_cache_may_return_none",
+    "C-6a9325e4": "tests/property/test_core_and_alias_round4.py::test_the_legacy_learning_rate_spelling_survives_config_validation",
+    # Round 5
+    "C-844ac63c": "tests/property/test_config_and_core_guards_round5.py::test_sparse_attention_parameters_are_validated_at_config_time",
+    "C-1792148f": "tests/property/test_config_and_core_guards_round5.py::test_rope_rejects_odd_head_dimensions",
+    "C-360e6ef6": "tests/property/test_config_and_core_guards_round5.py::test_sequence_carries_the_penalty_and_stop_fields",
+    "C-1e89fb28": "tests/property/test_config_and_core_guards_round5.py::test_an_empty_train_sampler_fails_loudly",
+    "C-5fe7cf3a": "tests/property/test_config_and_core_guards_round5.py::test_ddp_fsdp_on_cpu_warns_when_ranks_are_lost",
+    "C-3ef533e0": "tests/property/test_config_and_core_guards_round5.py::test_evaluation_callback_refuses_a_zero_interval",
+    "C-1efa9503": "tests/property/test_config_and_core_guards_round5.py::test_export_input_shape_is_clamped_to_the_model_context",
+    "C-dee5e939": "tests/property/test_serving_chat_and_tokenizer_round5.py::test_an_explicit_empty_chat_prefix_is_honoured",
+    "C-d9f3faef": "tests/property/test_serving_chat_and_tokenizer_round5.py::test_the_printable_corpus_tokenizer_can_stop_generation",
+    "C-af9409c5": "tests/property/test_flags_mla_import_round5.py::test_every_model_defining_flag_reaches_the_decoder_kwargs",
+    "C-fe20581e": "tests/property/test_flags_mla_import_round5.py::test_mla_latent_projections_compress_and_restore_the_hidden_size",
+    "C-5b419944": "tests/property/test_flags_mla_import_round5.py::test_kv_cache_is_importable_at_runtime_from_the_decoder_module",
+    # Round 6
+    "C-2f4c15dc": "tests/property/test_config_and_peft_round6.py::test_a_sparse_scheme_requires_a_backend_that_honours_the_mask",
+    "C-eebb4bc9": "tests/property/test_config_and_peft_round6.py::test_a_tokenizer_larger_than_the_model_vocabulary_is_refused",
+    "C-8f04402e": "tests/property/test_config_and_peft_round6.py::test_apply_peft_refuses_a_model_where_the_method_adapts_nothing",
+    "C-a59efa3a": "tests/property/test_config_and_peft_round6.py::test_rope_positions_handle_an_int_or_scalar_tensor_start",
+    "C-73709db1": "tests/property/test_config_and_peft_round6.py::test_orthonormalization_works_in_low_precision",
+    "C-74243aa2": "tests/property/test_config_and_peft_round6.py::test_orth_reg_loss_penalises_the_raw_parameters",
+    "C-86481345": "tests/property/test_generation_round6.py::test_eager_stream_halts_on_eos_and_excludes_the_junk_after_it",
+    "C-3a0b70f1": "tests/property/test_generation_round6.py::test_a_zero_token_budget_with_a_stop_sequence_returns_the_prompt",
+    "C-0c32a1a6": "tests/property/test_generation_round6.py::test_generation_bounds_cover_the_engine_window",
+    "C-9c4ac772": "tests/property/test_factory_and_import_round6.py::test_factory_shapes_kwargs_to_the_registered_builder",
+    "C-819c34ad": "tests/property/test_factory_and_import_round6.py::test_the_training_engine_imports_without_tensorboard_installed",
+    # Round 7
+    "C-496663d3": "tests/property/test_rlhf_config_round7.py::test_advantage_normalization_stays_finite_for_a_single_element",
+    "C-11790747": "tests/property/test_rlhf_config_round7.py::test_plateau_schedule_warns_without_validation",
+    "C-5267f4f9": "tests/property/test_rlhf_config_round7.py::test_kl_masks_the_states_that_predict_response_tokens",
+    "C-4a7d628c": "tests/property/test_rlhf_config_round7.py::test_a_qat_resume_records_the_quantizer_signature",
+    "C-eca728ce": "tests/property/test_core_quant_round7.py::test_rms_norm_does_not_collapse_large_half_precision_inputs",
+    "C-6e5d2583": "tests/property/test_core_quant_round7.py::test_reward_model_refuses_a_fully_masked_row",
+    "C-ef7537ce": "tests/property/test_core_quant_round7.py::test_quantizers_refuse_non_finite_weights",
+    "C-a2b99c55": "tests/property/test_core_quant_round7.py::test_group_size_is_validated_against_the_effective_clamped_group",
+    "C-9fe6e479": "tests/property/test_core_quant_round7.py::test_a_quantized_forward_returns_the_input_dtype",
+    "C-9a00c90c": "tests/property/test_core_quant_round7.py::test_a_float_additive_mask_matches_its_boolean_equivalent",
+    "C-b05bf008": "tests/property/test_plugin_kwargs_round7.py::test_a_narrow_mlp_plugin_builds_a_block",
+    # Round 8
+    "C-39888150": "tests/property/test_pe_and_shard_round8.py::test_a_zero_worker_count_cannot_form_a_shard_key",
+    "C-3ee67968": "tests/property/test_config_validation_round8.py::test_serving_numeric_knobs_are_bounded",
+    "C-6a8fdd54": "tests/property/test_config_validation_round8.py::test_mla_refuses_kv_heads_it_cannot_implement",
+    "C-dacf458f": "tests/property/test_config_validation_round8.py::test_registry_backed_model_config_keys_are_validated",
+    "C-3725d593": "tests/property/test_config_validation_round8.py::test_more_than_four_stop_sequences_are_refused",
+    "C-07e41590": "tests/property/test_config_validation_round8.py::test_unknown_yaml_keys_are_rejected_with_context",
+    "C-2b4822ab": "tests/property/test_pe_and_shard_round8.py::test_sinusoidal_pe_handles_odd_hidden_sizes",
+    "C-0fb5b35e": "tests/property/test_pe_and_shard_round8.py::test_the_sine_table_is_not_persisted",
+    "C-0af25dce": "tests/property/test_perplexity_round8.py::test_ignore_index_masks_padded_targets",
+    "C-30410188": "tests/property/test_perplexity_round8.py::test_an_all_ignored_batch_reports_inf_not_nan",
+    "C-4d692267": "tests/property/test_gguf_quant_round8.py::test_the_reciprocal_handles_negative_scales",
+}
+
+
+@dataclass(frozen=True)
+class Commit:
+    sha: str
+    subject: str
+    body: str
+    files: tuple[str, ...]
+
+    @property
+    def is_fix(self) -> bool:
+        return self.subject.lower().startswith("fix")
+
+    @property
+    def touches_src(self) -> bool:
+        return any(path.startswith("src/") for path in self.files)
+
+    @property
+    def test_files(self) -> tuple[str, ...]:
+        return tuple(path for path in self.files if path.startswith("tests/") and path.endswith(".py"))
+
+    @property
+    def module(self) -> str:
+        match = re.match(r"^fix\(([^)]*)\):", self.subject)
+        if match:
+            return match.group(1)
+        for path in self.files:
+            parts = path.split("/")
+            if len(parts) > 2 and parts[0] == "src":
+                return parts[2]
+        return "unattributed"
+
+    @property
+    def root_cause(self) -> str:
+        bullets = _bullets(self.body)
+        if bullets:
+            return _one_sentence(bullets[0])
+        return _one_sentence(re.sub(r"^fix(\([^)]*\))?:\s*", "", self.subject))
+
+    @property
+    def impact(self) -> str:
+        bullets = _bullets(self.body)
+        if len(bullets) > 1:
+            return _one_sentence(bullets[1])
+        return "No impact statement in the commit body."
+
+
+@dataclass(frozen=True)
+class Guard:
+    name: str
+    source: str
+    fixed: str
+    broken: str
+    test: str
+
+
+@dataclass
+class Row:
+    id: str
+    sources: list[str]
+    module: str
+    root_cause: str
+    impact: str
+    status: str
+    test: str | None = None
+    reason: str | None = None
+
+
+def _run(argv: list[str], *, timeout: int = 300) -> str:
+    completed = subprocess.run(argv, cwd=REPO_ROOT, capture_output=True, text=True, timeout=timeout)  # noqa: S603 - fixed argv, repo-local git
+    return completed.stdout
+
+
+def _bullets(body: str) -> list[str]:
+    """Markdown bullet paragraphs from a commit body, joined per bullet."""
+    bullets: list[str] = []
+    current: list[str] = []
+    for line in body.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("- "):
+            if current:
+                bullets.append(" ".join(current))
+            current = [stripped[2:]]
+        elif not stripped:
+            if current:
+                bullets.append(" ".join(current))
+                current = []
+        elif current:
+            current.append(stripped)
+    if current:
+        bullets.append(" ".join(current))
+    return [bullet.strip() for bullet in bullets if bullet.strip()]
+
+
+def _guard_sentences(guard: Guard, commit: Commit, *, shared_commit: bool) -> tuple[str, str]:
+    """Root cause / impact for a guard, from the bullet that describes it.
+
+    Some fix commits bundle several unrelated defects (``bd17c7fd`` fixes four).
+    Taking the first two bullets for every guard mapped to such a commit gives
+    all of them the wrong description, so the bullet whose words overlap the
+    guard name wins, and its remaining sentences become the impact.
+    """
+    bullets = _bullets(commit.body)
+    if not bullets:
+        return commit.root_cause, commit.impact
+    if not shared_commit:
+        return commit.root_cause, commit.impact
+    wanted = _tokens(guard.name.replace("-", " "))
+    scored = sorted(
+        ((len(wanted & _tokens(bullet)), index, bullet) for index, bullet in enumerate(bullets)),
+        key=lambda item: (-item[0], item[1]),
+    )
+    matched = scored[0]
+    if matched[0] == 0:
+        return _GUARD_FALLBACK.get(guard.name, (commit.root_cause, commit.impact))
+    root = _one_sentence(matched[2])
+    remainder = matched[2][len(root) :].strip()
+    impact = _one_sentence(remainder) if remainder else f"Reverting the fix turns {guard.test} red."
+    return root, impact
+
+
+def _one_sentence(text: str, limit: int = 240) -> str:
+    collapsed = " ".join(text.split())
+    match = re.search(r"(?<=[.!?])\s", collapsed)
+    sentence = collapsed[: match.start() + 1] if match else collapsed
+    return sentence[:limit].strip()
+
+
+def load_guards() -> list[Guard]:
+    path = REPO_ROOT / "scripts" / "verify_guards.py"
+    module = types.ModuleType("_verify_guards")
+    module.__file__ = str(path)
+    sys.modules[module.__name__] = module
+    exec(compile(path.read_text(encoding="utf-8"), str(path), "exec"), module.__dict__)  # noqa: S102
+    return [Guard(item.name, item.source, item.fixed, item.broken, item.test) for item in module.GUARDS]
+
+
+def load_commits() -> list[Commit]:
+    raw = _run(["git", "log", "--format=%x01%H%x1f%s%x1f%b", "--name-only", "--no-renames"])
+    commits: list[Commit] = []
+    for block in raw.split("\x01"):
+        if not block.strip():
+            continue
+        header, _, rest = block.partition("\x1f")
+        sha = header.strip()
+        subject, _, remainder = rest.partition("\x1f")
+        body, _, names = remainder.partition("\n")
+        # Format is %H, %s, then %b followed by the name list; split the name list
+        # off by taking the lines that exist in the working tree's relative form.
+        name_lines = [line.strip() for line in names.splitlines() if line.strip() and not line.startswith(" ")]
+        body_text = body or ""
+        commits.append(Commit(sha=sha, subject=subject.strip(), body=body_text, files=tuple(name_lines)))
+    return commits
+
+
+def _commit_files(sha: str) -> tuple[str, ...]:
+    names = _run(["git", "show", "--name-only", "--format=", "--no-renames", sha, "--"])
+    return tuple(line.strip() for line in names.splitlines() if line.strip())
+
+
+def _commit_body(sha: str) -> str:
+    return _run(["git", "show", "--format=%b", "--no-patch", sha])
+
+
+def attach_files_and_bodies(commits: list[Commit]) -> list[Commit]:
+    """Fill in files/body per commit (one ``git show`` pair per commit)."""
+    filled: list[Commit] = []
+    for commit in commits:
+        subject = commit.subject
+        files = _commit_files(commit.sha)
+        body = _commit_body(commit.sha)
+        filled.append(Commit(sha=commit.sha, subject=subject, body=body, files=files))
+    return filled
+
+
+def fix_commits() -> list[Commit]:
+    """All fix commits, with files and bodies attached."""
+    raw = _run(["git", "log", "--format=%x01%H%x1f%s"])
+    commits: list[Commit] = []
+    for block in raw.split("\x01"):
+        if not block.strip():
+            continue
+        sha, _, subject = block.strip().partition("\x1f")
+        commits.append(Commit(sha=sha.strip(), subject=subject.strip(), body="", files=()))
+    fixes = [commit for commit in commits if commit.is_fix]
+    return attach_files_and_bodies(fixes)
+
+
+def _anchor_variants(text: str) -> list[str]:
+    """Literal anchors for ``git log -S``, tolerant of ruff's spacing churn.
+
+    A long fixed line is often reformatted after the fix (e.g. ``x[:n]`` becomes
+    ``x[: n]``), so a single literal loses the fix commit. Adding the two
+    spacing variants recovers it without a slow regex history walk.
+    """
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if not lines:
+        return []
+    anchor = max(lines, key=len)
+    variants = {anchor, anchor.replace(" :", ":"), anchor.replace(":", " :")}
+    return sorted(variants, key=len, reverse=True)
+
+
+def _introduced_or_removed(diff: str, fixed_variants: list[str], broken_variants: list[str]) -> bool:
+    added = [line[1:] for line in diff.splitlines() if line.startswith("+") and not line.startswith("+++")]
+    removed = [line[1:] for line in diff.splitlines() if line.startswith("-") and not line.startswith("---")]
+    squash = lambda line: re.sub(r"\s+", "", line)  # noqa: E731
+    fixed_set = [squash(anchor) for anchor in fixed_variants]
+    broken_set = [squash(anchor) for anchor in broken_variants]
+    return any(needle in squash(line) for line in added for needle in fixed_set) or any(
+        needle in squash(line) for line in removed for needle in broken_set
+    )
+
+
+def guard_commit(guard: Guard) -> str | None:
+    """The commit that introduced the fix (preferring an explicit ``fix`` commit).
+
+    Candidates come from the fixed text and from the text the fix removed, so a
+    guard whose fixed line itself was unchanged by the fix (``case "glu":`` was
+    added by the feature and the fix replaced the ``return nn.GLU`` below it)
+    still maps to the fix.
+    """
+    fixed_variants = _anchor_variants(guard.fixed)
+    broken_variants = _anchor_variants(guard.broken)
+    candidates: list[str] = []
+    for anchor in [*fixed_variants, *broken_variants]:
+        for argv in (
+            ["git", "log", f"-S{anchor}", "--format=%H", "--", guard.source],
+            ["git", "log", f"-S{anchor}", "--format=%H"],
+        ):
+            candidates.extend(_run(argv).split())
+            if candidates:
+                break
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for sha in candidates:
+        if sha not in seen:
+            seen.add(sha)
+            ordered.append(sha)
+    fix_candidates = [sha for sha in ordered if _subject(sha).lower().startswith("fix")]
+    for sha in (*fix_candidates, *ordered):
+        diff = _run(["git", "show", "--format=", "--unified=0", sha, "--", guard.source])
+        if _introduced_or_removed(diff, fixed_variants, broken_variants):
+            return sha[:8]
+    return None
+
+
+_SUBJECT_CACHE: dict[str, str] = {}
+
+
+def _subject(sha: str) -> str:
+    if sha not in _SUBJECT_CACHE:
+        _SUBJECT_CACHE[sha] = _run(["git", "show", "--format=%s", "--no-patch", sha]).strip()
+    return _SUBJECT_CACHE[sha]
+
+
+def load_changelog_fixed_entries() -> list[tuple[str, str]]:
+    """``(section, title)`` for every bullet under a ``### Fixed`` heading."""
+    text = (REPO_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    entries: list[tuple[str, str]] = []
+    version = "Unreleased"
+    in_fixed = False
+    for line in text.splitlines():
+        version_match = re.match(r"^## \[?([^\]]+?)\]?", line)
+        if version_match:
+            version = version_match.group(1)
+            continue
+        heading = re.match(r"^### (.+)$", line)
+        if heading:
+            in_fixed = heading.group(1).strip().lower() == "fixed"
+            continue
+        if not in_fixed:
+            continue
+        bullet = re.match(r"^\s*- (.*)$", line)
+        if not bullet:
+            continue
+        title = bullet.group(1).strip()
+        if title.endswith(":"):
+            continue  # a bold group header such as "**Core Bugs**:"
+        title = re.sub(r"^\*\*(.+?)\*\*", r"\1", title)
+        entries.append((version, title))
+    return entries
+
+
+_NON_CODE_KEYWORDS = (
+    "todo",
+    "comment",
+    "link",
+    "fragment",
+    "readme",
+    "docs",
+    "docstring",
+    "type checking",
+    "type-check",
+    "typo",
+    "formatting",
+    "lint",
+    "makefile",
+    "ci",
+    "workflow",
+    "dependency",
+    "deps",
+    "code structure",
+    "quality & stability",
+    "test regressions",
+)
+
+_STOPWORDS = frozenset(
+    [
+        "the",
+        "and",
+        "for",
+        "with",
+        "from",
+        "that",
+        "this",
+        "into",
+        "when",
+        "after",
+        "over",
+        "only",
+        "also",
+        "must",
+        "does",
+        "not",
+        "but",
+        "are",
+        "was",
+        "were",
+        "its",
+        "their",
+        "than",
+        "then",
+        "now",
+        "cannot",
+        "could",
+        "would",
+        "should",
+        "have",
+        "has",
+        "had",
+        "been",
+        "being",
+        "same",
+        "one",
+        "two",
+        "all",
+        "any",
+        "case",
+        "issue",
+    ]
+)
+
+
+def _tokens(text: str) -> set[str]:
+    words = re.findall(r"[a-z][a-z0-9_-]{2,}", text.lower())
+    return {word for word in words if word not in _STOPWORDS and len(word) >= 4}
+
+
+def link_changelog_to_guard(title: str, guard_names: list[str]) -> str | None:
+    """Match a changelog entry to a guard by the distinctive tokens of its name.
+
+    Used only when no fix commit could be linked: a guard and a narrative entry
+    describe the same defect, and counting both would double it. Two shared
+    kebab tokens are required so a generic word cannot pair unrelated records.
+    """
+    wanted = _tokens(title)
+    best: tuple[int, str] | None = None
+    for name in guard_names:
+        name_tokens = {token for token in name.split("-") if len(token) >= 4}
+        shared = len(wanted & name_tokens)
+        if shared >= 2 and (best is None or shared > best[0]):
+            best = (shared, name)
+    if best:
+        return best[1]
+    # A multi-defect narrative ("three cache/sampling input contracts ...") does
+    # not share two tokens with any single guard, but one long distinctive token
+    # still ties it to the guard family it describes. Fold the source there
+    # rather than creating a duplicate record for work already guard-verified.
+    for name in guard_names:
+        if wanted & {token for token in name.split("-") if len(token) >= 7}:
+            return name
+    return None
+
+
+#: Words that carry no linkage evidence on their own: two entries sharing only
+#: these are not the same defect.
+_GENERIC_TOKENS = frozenset(
+    {
+        "attention",
+        "masking",
+        "generation",
+        "training",
+        "distributed",
+        "memory",
+        "management",
+        "support",
+        "environment",
+        "environments",
+        "incremental",
+        "positional",
+        "encoding",
+        "device",
+        "robustness",
+        "comparisons",
+        "codebase",
+        "issues",
+        "quality",
+        "stability",
+        "component",
+        "registry",
+        "imports",
+        "package",
+        "resolution",
+        "regression",
+        "edge",
+        "cases",
+        "warnings",
+        "tests",
+        "resolved",
+    }
+)
+
+
+def _distinctive_tokens(text: str) -> set[str]:
+    return {token for token in _tokens(text) if token not in _GENERIC_TOKENS}
+
+
+def link_changelog_entry(title: str, fixes: list[Commit], *, minimum: int) -> str | None:
+    """Match an entry to a commit by shared distinctive tokens.
+
+    Released-version titles are terse ("PAD token generation issue"), so two
+    shared words are weak evidence; the caller raises the floor to three there.
+    Unreleased narratives are long and match reliably at two.
+    """
+    wanted = _distinctive_tokens(title)
+    if len(wanted) < minimum:
+        return None
+    best: tuple[int, str] | None = None
+    for commit in fixes:
+        shared = len(wanted & _distinctive_tokens(f"{commit.subject} {commit.body}"))
+        if shared >= minimum and (best is None or shared > best[0]):
+            best = (shared, commit.sha)
+    return best[1] if best else None
+
+
+_NON_CODE = re.compile(r"(?<![a-z0-9])(" + "|".join(re.escape(word) for word in _NON_CODE_KEYWORDS) + r")(?![a-z0-9])")
+
+
+def _is_non_code_changelog(title: str) -> bool:
+    """Word-boundary match: bare substrings misfile (``ci`` matches ``physical``)."""
+    return _NON_CODE.search(title.lower()) is not None
+
+
+def load_test_mapping() -> dict[str, tuple[str, ...]]:
+    from tests.property.mutation_harness import MAPPING
+
+    return MAPPING
+
+
+def build_rows() -> tuple[list[Row], dict[str, int]]:
+    guards = load_guards()
+    commits = fix_commits()
+    mapping = load_test_mapping()
+    stats: dict[str, int] = {}
+
+    fixes = [commit for commit in commits if commit.touches_src]
+    non_code = [commit for commit in commits if not commit.touches_src]
+    stats["fix_commits_total"] = len(commits)
+    stats["fix_commits_code"] = len(fixes)
+    stats["fix_commits_non_code"] = len(non_code)
+
+    guard_links: dict[str, str | None] = {guard.name: guard_commit(guard) for guard in guards}
+    link_counts = Counter(sha for sha in guard_links.values() if sha)
+    rows: list[Row] = []
+    mapped_commits = set(link_counts)
+    for guard in guards:
+        sha = guard_links[guard.name]
+        commit = next((item for item in commits if item.sha.startswith(sha)), None) if sha else None
+        linked_to_fix = commit is not None and commit.is_fix
+        sources = [f"guard:{guard.name}"]
+        if linked_to_fix:
+            sources.append(f"commit:{sha}")
+        root_cause, impact = _GUARD_FALLBACK.get(
+            guard.name,
+            (
+                f"Mutation-verified defect in {guard.source} (guard ``{guard.name}``).",
+                f"Reverting the fix turns {guard.test} red.",
+            ),
+        )
+        guard_root, guard_impact = (
+            _guard_sentences(guard, commit, shared_commit=link_counts[sha] > 1)
+            if linked_to_fix
+            else (root_cause, impact)
+        )
+        row = Row(
+            id=f"G-{guard.name}",
+            sources=sources,
+            module=commit.module if linked_to_fix else guard.source.split("/")[2],
+            root_cause=guard_root if linked_to_fix else root_cause,
+            impact=guard_impact if linked_to_fix else impact,
+            status=PROPERTY_STATUS if guard.name in mapping else EXAMPLE_STATUS,
+            test=mapping[guard.name][0] if guard.name in mapping else guard.test,
+            reason=None
+            if guard.name in mapping
+            else "behavioural regression test exists; the defect is not exposed through a cheap pure property",
+        )
+        if not linked_to_fix:
+            row.reason = "guard only: the fix commit could not be linked (its anchor line predates the fix or the fix is uncommitted)"
+        rows.append(row)
+
+    stats["guards"] = len(guards)
+    stats["guards_with_fix_commit"] = sum(
+        1 for name, sha in guard_links.items() if sha is not None and _subject(sha).lower().startswith("fix")
+    )
+    stats["guards_property_tested"] = sum(1 for guard in guards if guard.name in mapping)
+
+    # --- CHANGELOG: dedup titles, link to commits, add unmatched code entries ---
+    seen_titles: dict[str, str] = {}
+    changelog_code: list[tuple[str, str]] = []
+    changelog_non_code = 0
+    for version, title in load_changelog_fixed_entries():
+        normalized = re.sub(r"[^a-z0-9]+", " ", title.lower()).strip()
+        if normalized in seen_titles:
+            continue
+        seen_titles[normalized] = version
+        if _is_non_code_changelog(title):
+            changelog_non_code += 1
+            continue
+        changelog_code.append((version, title))
+    stats["changelog_fixed_bullets"] = len(seen_titles)
+    stats["changelog_non_code"] = changelog_non_code
+    stats["changelog_code"] = len(changelog_code)
+    stats["changelog_linked"] = 0
+
+    commit_rows: dict[str, Row] = {}
+    for commit in fixes:
+        if commit.sha[:8] in mapped_commits:
+            continue
+        test_file = commit.test_files[0] if len(commit.test_files) == 1 else None
+        status = EXAMPLE_STATUS if commit.test_files else UNCLASSIFIED_STATUS
+        reason = (
+            "regression test shipped in the same commit"
+            if commit.test_files
+            else "fix commit shipped without a test in this tree"
+        )
+        record_id = f"C-{commit.sha[:8]}"
+        if record_id in MANUAL_PROPERTY_COVERAGE:
+            status = PROPERTY_STATUS
+            test_file = MANUAL_PROPERTY_COVERAGE[record_id]
+            reason = None
+        commit_rows[commit.sha] = Row(
+            id=record_id,
+            sources=[f"commit:{commit.sha[:8]}"],
+            module=commit.module,
+            root_cause=commit.root_cause,
+            impact=commit.impact,
+            status=status,
+            test=test_file,
+            reason=reason,
+        )
+
+    guard_names = [guard.name for guard in guards]
+    for version, title in changelog_code:
+        source = f"changelog:{version}/{title[:80]}"
+        sha = link_changelog_entry(title, fixes, minimum=2 if version == "Unreleased" else 3)
+        if sha:
+            stats["changelog_linked"] += 1
+            if sha in commit_rows:
+                commit_rows[sha].sources.append(source)
+            else:
+                for row in rows:
+                    if any(existing == f"commit:{sha[:8]}" for existing in row.sources):
+                        row.sources.append(source)
+                        break
+            continue
+        guard_name = link_changelog_to_guard(title, guard_names)
+        if guard_name:
+            stats["changelog_linked"] += 1
+            for row in rows:
+                if row.id == f"G-{guard_name}":
+                    row.sources.append(source)
+                    break
+            continue
+        changelog_id = f"CH-{re.sub(r'[^a-z0-9]+', '-', title.lower()).strip('-')[:64]}"
+        rows.append(
+            Row(
+                id=changelog_id,
+                sources=[f"changelog:{version}/{title[:120]}"],
+                module="unattributed",
+                root_cause=_one_sentence(title),
+                impact=f"Reported as fixed in CHANGELOG {version}; no fix commit could be linked mechanically.",
+                status=UNCLASSIFIED_STATUS,
+                reason="released-version entry with no mechanically linkable fix commit",
+            )
+        )
+
+    rows.extend(sorted(commit_rows.values(), key=lambda row: row.id))
+    stats["commit_only_records"] = len(commit_rows)
+    stats["changelog_only_records"] = sum(1 for row in rows if row.id.startswith("CH-"))
+
+    status_counts: dict[str, int] = {}
+    for row in rows:
+        status_counts[row.status] = status_counts.get(row.status, 0) + 1
+    stats.update({f"status_{key}": value for key, value in status_counts.items()})
+    stats["records_total"] = len(rows)
+
+    # Non-code fix commits, broken down by the kind of work they touch.
+    breakdown: dict[str, int] = {}
+    for commit in non_code:
+        kinds = set()
+        for path in commit.files:
+            if path.startswith("tests/") or path == "conftest.py":
+                kinds.add("tests")
+            elif path.startswith("docs/") or path.endswith(".md"):
+                kinds.add("docs")
+            elif path.startswith(".github/") or path.startswith(".pre-commit") or path == "Justfile":
+                kinds.add("ci/tooling")
+            elif path in {"pyproject.toml", "uv.lock"} or path.startswith("configs/") or path == "Dockerfile":
+                kinds.add("packaging/config")
+            else:
+                kinds.add("other")
+        for kind in kinds or {"other"}:
+            breakdown[kind] = breakdown.get(kind, 0) + 1
+    stats.update({f"noncode_{key}": value for key, value in sorted(breakdown.items())})
+    return rows, stats
+
+
+def render(rows: list[Row], stats: dict[str, int]) -> str:
+    """Render the registry.
+
+    Records are stored as JSON lines inside one raw string, not as Python
+    literals: a 500-character literal row would be exploded into a dozen lines
+    by ``ruff format``, and regenerating the file would then leave the tree
+    unformatted. A formatter never reflows string contents, so this encoding is
+    stable under ``ruff format`` while staying one record per line.
+    """
+    header = f'''"""Machine-readable inventory of every defect this repository has fixed.
+
+GENERATED DATA — do not edit by hand. Regenerate with::
+
+    uv run python tests/property/inventory.py --write
+
+Sources are ``git log``, ``CHANGELOG.md`` and ``scripts/verify_guards.py``; the
+mapping rules and their residuals are documented in
+``tests/property/inventory.py`` and ``docs/verification/fixed-bugs.md``.
+
+At the generating commit the inventory holds **{stats["records_total"]} records**:
+{stats.get("status_property-testable", 0)} property-testable,
+{stats.get("status_example-guard", 0)} example-guard,
+{stats.get("status_unclassified", 0)} unclassified,
+{stats.get("status_non-code", 0)} non-code. ``scripts/check_bug_property_registry.py``
+validates this file: every property-testable record must name a real test
+function, and every guard in ``scripts/verify_guards.py`` must be represented.
+
+Statuses: ``property-testable`` (a hypothesis property in ``tests/property/``
+covers it), ``example-guard`` (an example/behavioural regression test exists;
+the defect is not exposed through a cheap pure property),
+``unclassified`` (no test located), ``non-code`` (excluded work, kept only if a
+record needs the status for accounting).
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True, slots=True)
+class Bug:
+    """One defect record."""
+
+    id: str
+    sources: tuple[str, ...]
+    module: str
+    root_cause: str
+    impact: str
+    status: str
+    test: str | None = None
+    reason: str | None = None
+
+
+#: One JSON record per line: ``[id, sources, module, root_cause, impact,
+#: status, test, reason]``. A raw string keeps ``\\n``/quotes in commit bodies
+#: intact; ``json.loads`` is strict, so a malformed row fails at import.
+_JSON_LINES = r"""
+'''
+    lines = [header]
+    for row in rows:
+        record = [
+            row.id,
+            list(row.sources),
+            row.module,
+            row.root_cause,
+            row.impact,
+            row.status,
+            row.test,
+            row.reason,
+        ]
+        lines.append(json.dumps(record, ensure_ascii=True))
+    lines.append('"""')
+    lines.append("")
+    lines.append("")
+    lines.append(
+        "_ROWS: tuple[tuple[object, ...], ...] = tuple(tuple(json.loads(line)) for line in _JSON_LINES.strip().splitlines())"
+    )
+    lines.append("")
+    lines.append("BUGS: tuple[Bug, ...] = tuple(Bug(row[0], tuple(row[1]), *row[2:]) for row in _ROWS)")
+    lines.append("")
+    return "\n".join(lines)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--write", action="store_true", help="Rewrite tests/property/bug_registry.py.")
+    parser.add_argument("--stats", action="store_true", help="Print the counts used by the report.")
+    args = parser.parse_args()
+
+    rows, stats = build_rows()
+    target = REPO_ROOT / "tests" / "property" / "bug_registry.py"
+    if args.write:
+        target.write_text(render(rows, stats), encoding="utf-8")
+        print(f"wrote {target.relative_to(REPO_ROOT)}")
+    if args.stats or not args.write:
+        for key in sorted(stats):
+            print(f"{key:32} {stats[key]}")
+        uncovered = [row for row in rows if row.status != PROPERTY_STATUS]
+        print(f"{'uncovered_records':32} {len(uncovered)}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

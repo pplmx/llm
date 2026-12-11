@@ -1,0 +1,563 @@
+# Fixed-bug inventory and property verification
+
+Every defect this repository has recorded a fix for is inventoried here, classified by
+whether a property test can pin it, and — for the guard-verified subset — re-verified by
+reintroducing the original defect and watching the new property test go red.
+
+This is internal evidence, not a published guide: it lives beside `docs/audits/` and is
+listed under `exclude_docs` in `mkdocs.yml`.
+
+## 1. What is verified
+
+| Artefact                                 | Role                                                        |
+| ---------------------------------------- | ----------------------------------------------------------- |
+| `tests/property/bug_registry.py`         | Machine-readable inventory, generated data                  |
+| `tests/property/test_*.py`               | Hypothesis property tests, one per property-testable defect |
+| `tests/property/inventory.py`            | Generator and audit trail for every number below            |
+| `tests/property/mutation_harness.py`     | Reintroduces each guard's defect and runs the property test |
+| `scripts/check_bug_property_registry.py` | Gate: statuses, ids, test existence, guard-table coverage   |
+
+The registry is generated from three sources and must not be edited by hand:
+
+```bash
+uv run python tests/property/inventory.py --write   # regenerate tests/property/bug_registry.py
+uv run python tests/property/inventory.py --stats   # recompute the counts in this document
+uv run --frozen python scripts/check_bug_property_registry.py   # gate, exit 0/1
+uv run python tests/property/mutation_harness.py    # mutation matrix
+```
+
+## 2. Population and deduplication
+
+| Source                             | Raw       | Kept as records | Excluded    |
+| ---------------------------------- | --------- | --------------- | ----------- |
+| `scripts/verify_guards.py` guards  | 46        | 46              | 0           |
+| Git subjects starting with `fix`   | 561       | 501 code fixes  | 60 non-code |
+| `CHANGELOG.md` `### Fixed` bullets | 29 unique | 25 code entries | 4 non-code  |
+
+**Total records: 531** (46 guard records `G-*`, 474 commit records `C-*`, 11 changelog-only
+records `CH-*`). Of these, **114 are `property-testable`**: 30 guard-verified defects plus 84
+records converted from `example-guard`/`unclassified` over rounds 2-8.
+
+Rules, all mechanical (implemented in `tests/property/inventory.py`):
+
+1. **Guards are the highest-trust source.** Each guard names a fix, the one-line change
+   that reintroduces it, and the test that must notice. For each guard the generator looks
+   for the commit that introduced the fixed text (literal pickaxe over the source path,
+   falling back to the whole tree, tolerant of whitespace reformatting, preferring a
+   `fix`-subject commit, and also accepting the commit that *removed* the broken text).
+   34 of 46 guards link to a fix commit; those commits are then removed from the
+   commit-only bucket so a guard-verified defect is counted once.
+2. **Fix commits**: `git log` subjects starting with `fix`, one record per commit. A commit
+   that touches `src/` is a code fix; a commit that does not is non-code and is excluded
+   from the record set (kept in the counts below). Root cause is the first bullet of the
+   commit body, impact the second, each truncated to its first sentence.
+3. **CHANGELOG** `### Fixed` headings only. Repeated titles across releases are collapsed.
+   An entry is linked to a commit when title and commit text share distinctive tokens —
+   two for the long Unreleased narratives, three for the terse released-version titles
+   (where two shared words such as "attention" + "generation" are weak evidence). Linked
+   entries are folded into their commit or guard record; one multi-defect narrative
+   ("three cache/sampling input contracts ...") shares only one long distinctive token with
+   any single guard, so it is folded into that guard family rather than double-counted.
+   Eleven released-version entries could not be linked reliably and stay as their own
+   `CH-*` records rather than being forced onto a guessed commit.
+
+The dedup is deliberately conservative, and the residual ambiguity is real:
+
+- A defect fixed by two separate commits produces two records, and an unlinked
+  released-version CHANGELOG entry may describe a defect that also has a commit record.
+  The total is therefore an **upper bound on distinct defects**, not a lower bound.
+- The `### Changed` and `### Security` sections are mixed work logs (features, audits,
+  documentation, dependency work), not a defect index, so they are not scraped. Bug
+  narratives there describe fixes that are already represented by their fix commits.
+- Guard-to-commit linkage is heuristic; 12 guards could not be linked (eight were added by
+  concurrent work whose fix is not committed yet, four anchors predate the fix in a
+  feature/refactor commit). Those records say so in their `reason` field.
+
+### Excluded non-code work
+
+60 fix commits touch no `src/` file. They are excluded with these reasons (a commit can
+touch several kinds, so these counts overlap):
+
+| Reason                                                                        | Commits touching that kind |
+| ----------------------------------------------------------------------------- | -------------------------- |
+| tests only (fixtures, flaky gates, port allocation)                           | 42                         |
+| documentation (links, stale guides, doc/schema drift)                         | 37                         |
+| CI / tooling (`Justfile`, hooks, workflows, scripts)                          | 15                         |
+| packaging / configs (`pyproject.toml`, `uv.lock`, YAML presets, `Dockerfile`) | 13                         |
+| other (compose, editor settings, planning artefacts)                          | 14                         |
+
+Four CHANGELOG `### Fixed` bullets are non-code: a stale TODO comment, a docs link
+fragment, "type checking issues", and "all 262 test regressions resolved" (test-suite
+housekeeping rather than a runtime defect).
+
+## 3. Classification
+
+| Status              | Records | Meaning                                                      |
+| ------------------- | ------- | ------------------------------------------------------------ |
+| `property-testable` | 114     | Covered by a hypothesis property in `tests/property/`        |
+| `example-guard`     | 386     | An example/behavioural regression test exists; not converted |
+| `unclassified`      | 31      | No test located for the record                               |
+| `non-code`          | 0       | Excluded — see section 2; never emitted as a record          |
+
+`example-guard` breaks down as 16 guard records plus 370 commit records whose commit
+shipped a regression test in the same change. `unclassified` is 20 `src/`-touching fix
+commits with no test in the tree (by module: `core` 4, `quantization` 3, `serving` /
+`distributed` 2 each, and one each in the remaining modules) plus the 11 unlinked
+changelog-only records.
+
+## 4. Property-testable defects (114)
+
+One representative test per record; 62 further test functions in the same files support
+these entries without being individually claimed (the checker prints them as a note).
+Reproduce the list with
+`uv run --frozen python scripts/check_bug_property_registry.py --list-property-tests`.
+
+| Bug id                              | Property test                                                                                   | Property asserted                                            |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| `G-alibi-odd-exponents`             | `test_alibi_slopes.py::test_alibi_slopes_follow_the_paper_sequence`                             | slopes are the paper's closed form; no two heads share one   |
+| `G-streaming-tail-kept`             | `test_streaming_windows.py::test_streaming_windows_deliver_every_token_exactly_once`            | every token is emitted exactly once across windows           |
+| `G-grpo-lower-clip`                 | `test_grpo_clip_objective.py::test_a_negative_advantage_is_not_capped_above_the_upper_clip`     | PPO trust-region plateau/slope flips with the advantage sign |
+| `G-fp8-clamp`                       | `test_fp8_activation_range.py::test_static_activation_scale_never_overflows_the_format`         | quantize/dequantize stays finite for either FP8 format       |
+| `G-prune-whole-model`               | `test_prune_sparsity.py::test_sparsity_counts_every_linear_in_the_model`                        | reported sparsity is zeros over the whole model              |
+| `G-seed-one-refused`                | `test_serving_schemas.py::test_every_integer_seed_is_refused`                                   | every integer seed is refused, not only `seed != 1`          |
+| `G-dotted-stem`                     | `test_checkpoint_compat.py::test_dotted_checkpoint_stems_are_never_truncated`                   | dotted stems survive every sidecar suffix                    |
+| `G-legacy-sidecar-rule`             | `test_checkpoint_compat.py::test_a_sidecar_without_an_optional_field_still_compares_it`         | an absent behavioural field is compared to its legacy value  |
+| `G-attn-sparse-guarded`             | `test_checkpoint_compat.py::test_every_compared_field_has_a_legacy_rule`                        | every compared/legacy field pair is consistent               |
+| `G-glu-refused`                     | `test_activation_factory.py::test_glu_is_refused_with_an_actionable_message`                    | unsupported activations are refused at lookup time           |
+| `G-mask-replays-each-token`         | `test_json_grammar_properties.py::test_the_mask_admits_exactly_the_tokens_the_grammar_accepts`  | mask admits exactly what the automaton accepts               |
+| `G-clone-copies-every-field`        | `test_json_grammar_properties.py::test_a_clone_is_an_independent_complete_copy`                 | clone copies every field and is independent                  |
+| `G-schema-boundary-keywords`        | `test_schema_validation.py::test_boundary_keywords_accept_exactly_the_values_the_schema_allows` | boundary keywords accept exactly the legal values            |
+| `G-stream-decodes-whole-characters` | `test_streaming_decoder.py::test_streamed_text_equals_the_non_streamed_decode`                  | streamed text equals the non-streamed decode                 |
+| `G-stream-flushes-the-decoder`      | `test_streaming_decoder.py::test_a_stream_cut_mid_character_reports_its_held_tail`              | a truncated stream reports its held tail                     |
+| `G-padding-idx-is-recorded`         | `test_checkpoint_compat.py::test_padding_idx_reaches_the_decoder_constructor`                   | `padding_idx` reaches the constructor for any value          |
+| `G-infinite-memory-keeps-gradient`  | `test_infinite_attention_gradient.py::test_retrieval_gradient_matches_a_finite_difference`      | analytic gradient matches a finite difference                |
+| `G-grpo-shifted-log-probs`          | `test_training_numeric_guards.py::test_grpo_per_token_log_probs_read_the_next_id`               | log-prob at `t` reads `ids[t + 1]`                           |
+| `G-distill-shifted-pair`            | `test_training_numeric_guards.py::test_distillation_shift_aligns_logits_with_the_next_label`    | the shifted pair is aligned with the next label              |
+| `G-lm-task-length-guards`           | `test_training_numeric_guards.py::test_lm_log_probs_refuse_a_single_token_sequence`             | length-1 refuses; teacher-forced next-token scores ~0        |
+| `G-zero-subset-optimizer`           | `test_optimizer_subset.py::test_the_subset_optimizer_covers_exactly_the_given_parameters`       | the optimizer covers exactly the given parameter objects     |
+| `G-compile-mode-validated`          | `test_serving_config_properties.py::test_compile_mode_accepts_exactly_torchs_modes`             | exactly torch's five compile modes are accepted              |
+| `G-yaml-null-shadows-env-warns`     | `test_serving_config_properties.py::test_a_null_yaml_value_warns_for_every_sensitive_field`     | a null warns exactly for env-shadow-sensitive fields         |
+| `G-sampling-temperature-finite`     | `test_sampling_guards.py::test_every_sampling_entry_point_refuses_a_non_finite_temperature`     | non-finite temperature is refused by every entry point       |
+| `G-fused-penalties-finite`          | `test_sampling_guards.py::test_every_penalty_entry_point_refuses_a_non_finite_value`            | the fused path refuses every non-finite penalty              |
+| `G-distillation-temperature-finite` | `test_training_numeric_guards.py::test_distillation_temperature_must_be_finite`                 | non-finite distillation temperature is refused               |
+| `G-clip-max-norm-finite`            | `test_training_numeric_guards.py::test_zero_clipping_refuses_a_non_finite_max_norm`             | non-finite `max_norm` is refused; clipping bounds the norm   |
+| `G-disable-adapter-idempotent`      | `test_adapter_idempotence.py::test_balanced_disable_enable_restores_the_trained_adapter`        | nested disable/enable restores the trained weights           |
+
+### Round-2 additions (15 records)
+
+These were `example-guard` / `unclassified` records with an existing fix commit; each
+got a hypothesis property and a recorded mutation (section 5, "custom mutations"). The
+two guard rows are the compat-loader guards converted from `example-guard`.
+
+| Bug id                   | New property test                                                                                     | Property asserted                                              |
+| ------------------------ | ----------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| `G-embedding-scale-flag` | `test_compat_mapping.py::test_embedding_scale_flag_is_honoured`                                       | the persisted flag round-trips; absence means off              |
+| `G-use-alibi-read-back`  | `test_compat_mapping.py::test_alibi_flag_is_honoured`                                                 | ALiBi flag round-trips; absence means off                      |
+| `C-bb7ba6f6`             | `test_compat_mapping.py::test_norm_impl_is_inferred_from_the_rms_marker`                              | external RMSNorm checkpoints rebuild as RMSNorm, not LayerNorm |
+| `C-09cbb966`             | `test_eos_and_stop_sequences.py::test_pad_and_eos_sharing_an_id_keeps_eos_emittable`                  | pad==eos stays samplable, so generation can stop               |
+| `C-040c04be`             | `test_eos_and_stop_sequences.py::test_stop_sequences_never_keep_an_empty_string`                      | empty stop strings are filtered, order preserved               |
+| `C-fbc91869`             | `test_evaluation_properties.py::test_accuracy_is_the_fraction_of_exact_matches`                       | tensors are refused by name; lists are scored exactly          |
+| `C-a4fe03b6`             | `test_evaluation_properties.py::test_every_tensor_becomes_json_safe_whatever_its_shape`               | multi-element tensors serialize strictly                       |
+| `C-bc9844d2`             | `test_evaluation_properties.py::test_rouge_reports_zero_for_every_requested_dimension_on_empty_input` | empty ROUGE keeps every key at 0.0                             |
+| `C-fef94c8e`             | `test_data_presets.py::test_preset_keeps_the_callers_source_flavour`                                  | a preset never disables a caller's dedup source                |
+| `C-f1fc41ff`             | `test_distributed_config.py::test_gpus_per_node_is_a_worker_count_not_a_hardware_demand`              | one worker loads on a GPU-less host; too many still fails      |
+| `C-f8d8c5ba`             | `test_distributed_config.py::test_a_size_knob_warns_exactly_under_the_strategies_that_ignore_it`      | ignored size knobs warn (`dp_size` included)                   |
+| `C-cdf8bf7a`             | `test_runtime_registry.py::test_public_reads_see_the_builtins_from_a_cold_registry`                   | lazy registries answer public reads from cold                  |
+| `C-e96ee532`             | `test_quantized_model_size.py::test_every_quantized_layer_flavour_is_counted`                         | GPTQ/FP8 layers contribute params and bytes                    |
+| `C-344c0eaa`             | `test_quantized_model_size.py::test_four_bit_layers_report_true_weights_not_packed_bytes`             | 4-bit params are unpacked weights; bytes stay packed           |
+| `C-5d748c32`             | `test_prefix_token_hash.py::test_ids_past_the_byte_range_hash_without_crashing`                       | token ids past 255 hash without crashing                       |
+
+Every claimed property test uses `@given` with `deadline=None`, runs on CPU, writes no
+files, and opens no network connection; `max_examples` is sized per test and the slowest
+measured call is under one second (see `pytest --durations=0`). Tests whose failure must be
+reproducible under mutation use `derandomize=True` or explicit `@example` boundary cases;
+the remainder assert statistical/structural properties that hold for every generated
+example. A handful of auxiliary deterministic tests (boundary cases, guard-the-guard
+checks) sit beside them in the same files and are not individually claimed by the
+registry.
+
+## 5. Mutation verification
+
+For each mapped guard, `tests/property/mutation_harness.py` applies exactly the mutation
+recorded in `scripts/verify_guards.py`, runs only that property test, and restores the file
+in a `finally` block (the restore is byte-compared). It refuses to touch a source file that
+already has uncommitted changes, and aborts if any `src/` file becomes dirty during the
+run.
+
+```bash
+uv run python tests/property/mutation_harness.py
+```
+
+Result: **114 mapped mutations (30 guard + 84 custom), 110 detected in this run, 4 skipped**
+(exit 0; every runnable mutation RED). All four skips are the harness refusing to rewrite a
+file that already had uncommitted concurrent changes: All four skips are the harness refusing to rewrite a
+file that already had uncommitted concurrent changes:
+
+| Skipped mutation              | Dirty source                 | Round it was verified RED |
+| ----------------------------- | ---------------------------- | ------------------------- |
+| `sampling-temperature-finite` | `generation/sampling.py`     | round 1                   |
+| `fused-penalties-finite`      | `generation/sampling.py`     | round 1                   |
+| `streaming-tail-kept`         | `data/datasets/streaming.py` | round 1                   |
+| `prefix-hash-int-ids`         | `serving/batch_engine.py`    | round 2                   |
+
+This run also caught a latent weakness in an older test: the `pad == eos` property only
+reached its discriminating branch when hypothesis happened to draw matching ids, so the
+`eager-pad-eos-skip` mutation was GREEN on one run and RED on others. Deterministic
+`@example` cases now pin it, and the mutation is RED on every run.
+The custom mutations reconstruct the broken code from a fix commit's diff (their names say
+which record they cover). Two anchors are non-unique (`lm-task-length-guards`,
+`sampling-temperature-finite`, the legacy-alias `AliasChoices` line — the first two are
+`verify_guards.py` entries); the harness replaces the first occurrence and says so in the
+verdict.
+
+| Guard                             | Mutation-verified property test                                     | Verdict |
+| --------------------------------- | ------------------------------------------------------------------- | ------- |
+| `alibi-odd-exponents`             | `test_alibi_slopes.py` (paper sequence + distinct slopes)           | RED     |
+| `streaming-tail-kept`             | `test_streaming_windows.py` (no token lost)                         | RED     |
+| `grpo-lower-clip`                 | `test_grpo_clip_objective.py` (negative-advantage quadrants)        | RED     |
+| `fp8-clamp`                       | `test_fp8_activation_range.py` (e5m2 static-scale overflow)         | RED     |
+| `prune-whole-model`               | `test_prune_sparsity.py` (model-wide denominator)                   | RED     |
+| `seed-one-refused`                | `test_serving_schemas.py` (`seed=1` boundary)                       | RED     |
+| `dotted-stem`                     | `test_checkpoint_compat.py` (dotted stems, all suffixes)            | RED     |
+| `legacy-sidecar-rule`             | `test_checkpoint_compat.py` (absent-field legacy value)             | RED     |
+| `attn-sparse-guarded`             | `test_checkpoint_compat.py` (compat/legacy field agreement)         | RED     |
+| `glu-refused`                     | `test_activation_factory.py` (glu refused)                          | RED     |
+| `mask-replays-each-token`         | `test_json_grammar_properties.py` (mask soundness/completeness)     | RED     |
+| `clone-copies-every-field`        | `test_json_grammar_properties.py` (clone completeness/independence) | RED     |
+| `schema-boundary-keywords`        | `test_schema_validation.py` (boundary oracle)                       | RED     |
+| `stream-decodes-whole-characters` | `test_streaming_decoder.py` (whole-character stream)                | RED     |
+| `stream-flushes-the-decoder`      | `test_streaming_decoder.py` (truncated tail)                        | RED     |
+| `padding-idx-is-recorded`         | `test_checkpoint_compat.py` (`padding_idx` mapping)                 | RED     |
+| `infinite-memory-keeps-gradient`  | `test_infinite_attention_gradient.py` (finite-difference check)     | RED     |
+| `grpo-shifted-log-probs`          | `test_training_numeric_guards.py` (next-id alignment)               | RED     |
+| `distill-shifted-pair`            | `test_training_numeric_guards.py` (shift alignment)                 | RED     |
+| `lm-task-length-guards`           | `test_training_numeric_guards.py` (length-1 refusal)                | RED     |
+| `zero-subset-optimizer`           | `test_optimizer_subset.py` (exact parameter set)                    | RED     |
+| `compile-mode-validated`          | `test_serving_config_properties.py` (exact mode set)                | RED     |
+| `yaml-null-shadows-env-warns`     | `test_serving_config_properties.py` (env-shadow warning)            | RED     |
+| `sampling-temperature-finite`     | `test_sampling_guards.py` (non-finite refusal)                      | RED     |
+| `fused-penalties-finite`          | `test_sampling_guards.py` (fused-path refusal)                      | RED     |
+| `distillation-temperature-finite` | `test_training_numeric_guards.py` (non-finite refusal)              | RED     |
+| `clip-max-norm-finite`            | `test_training_numeric_guards.py` (non-finite refusal + norm bound) | RED     |
+| `disable-adapter-idempotent`      | `test_adapter_idempotence.py` (nested disable/enable)               | RED     |
+
+### Custom mutations (round 2)
+
+| Mutation (record)                            | Source file                        | Verdict |
+| -------------------------------------------- | ---------------------------------- | ------- |
+| `compat-norm-impl-inference` (`C-bb7ba6f6`)  | `compat/weight_mapping.py`         | RED     |
+| `eager-pad-eos-skip` (`C-09cbb966`)          | `generation/eager.py`              | RED     |
+| `normalize-stop-empty` (`C-040c04be`)        | `generation/eager.py`              | RED     |
+| `accuracy-tensor-guard` (`C-fbc91869`)       | `evaluation/metrics/accuracy.py`   | RED     |
+| `serializable-multi-element` (`C-a4fe03b6`)  | `evaluation/runner.py`             | RED     |
+| `rouge-empty-keys` (`C-bc9844d2`)            | `evaluation/metrics/generation.py` | RED     |
+| `preset-dedup-source` (`C-fef94c8e`)         | `data/presets.py`                  | RED     |
+| `gpus-per-node-worker-count` (`C-f1fc41ff`)  | `training/core/config.py`          | RED     |
+| `unused-parallel-sizes-dp` (`C-f8d8c5ba`)    | `training/core/config.py`          | RED     |
+| `norm-registry-warmup` (`C-cdf8bf7a`)        | `core/registry.py`                 | RED     |
+| `model-size-quantized-branch` (`C-e96ee532`) | `quantization/ptq.py`              | RED     |
+| `model-size-4bit-weights` (`C-344c0eaa`)     | `quantization/ptq.py`              | RED     |
+| `prefix-hash-int-ids` (`C-5d748c32`)         | `serving/batch_engine.py`          | RED     |
+
+### Custom mutations (round 3)
+
+| Mutation                        | Record       | Source file                    | Verdict |
+| ------------------------------- | ------------ | ------------------------------ | ------- |
+| `compat-hidden-act`             | `C-10ce123f` | `compat/weight_mapping.py`     | RED     |
+| `compat-qwen-moe-unknown`       | `C-15b26343` | `compat/weight_mapping.py`     | RED     |
+| `compat-unsupported-sentinel`   | `C-dc991088` | `compat/weight_mapping.py`     | RED     |
+| `config-lr-alias`               | `C-1dedf87b` | `training/core/config.py`      | RED     |
+| `config-data-max-seq-len`       | `C-8bb275e0` | `training/core/config.py`      | RED     |
+| `config-rope-theta-finite`      | `C-8ec730b7` | `models/config.py`             | RED     |
+| `config-num-kv-heads`           | `C-ae887e3f` | `models/config.py`             | RED     |
+| `scheduler-snapshot`            | `C-7c89bb2f` | `serving/scheduler.py`         | RED     |
+| `tokenizer-empty-corpus`        | `C-a6ceddcd` | `runtime/tokenizer_factory.py` | RED     |
+| `gguf-alignment-spec`           | `C-189b94cf` | `export/gguf/writer.py`        | RED     |
+| `schemas-presence-penalty`      | `C-60c8dcb2` | `serving/schemas.py`           | RED     |
+| `export-wrapper-use-cache`      | `C-0778cff2` | `export/_wrapper.py`           | RED     |
+| `cli-migrate-ckpt-registration` | `C-0e0a5160` | `cli/main.py`                  | RED     |
+
+### Custom mutations (round 4)
+
+| Mutation                         | Record       | Source file                 | Verdict |
+| -------------------------------- | ------------ | --------------------------- | ------- |
+| `config-log-interval`            | `C-251444a1` | `training/core/config.py`   | RED     |
+| `ppo-response-budget`            | `C-e7721553` | `training/core/config.py`   | RED     |
+| `ppo-kl-coef-warning`            | `C-f4c795e8` | `training/core/config.py`   | RED     |
+| `data-hf-knobs-warning`          | `C-3b799085` | `training/core/config.py`   | RED     |
+| `data-hash-algo-pattern`         | `C-6e2d9e17` | `training/core/config.py`   | RED     |
+| `optimization-inert-groups`      | `C-6b4a82c4` | `training/core/config.py`   | RED     |
+| `peft-bitfit-inert-group`        | `C-80e902ed` | `training/core/config.py`   | RED     |
+| `config-legacy-alias-choices`    | `C-6a9325e4` | `training/core/config.py`   | RED     |
+| `data-window-vs-model-context`   | `C-9984b3b9` | `training/train.py`         | RED     |
+| `schemas-max-completion-fold`    | `C-94ba8786` | `serving/schemas.py`        | RED     |
+| `fingerprint-partial-descriptor` | `C-15ce11af` | `data/sources.py`           | RED     |
+| `mlp-norm-dtype-move`            | `C-4cbeaab5` | `core/mlp.py`               | RED     |
+| `block-none-kv-guard`            | `C-7288407c` | `core/transformer_block.py` | RED     |
+
+### Custom mutations (round 5)
+
+| Mutation                       | Record       | Source file                        | Verdict |
+| ------------------------------ | ------------ | ---------------------------------- | ------- |
+| `sparse-config-validation`     | `C-844ac63c` | `models/config.py`                 | RED     |
+| `rope-odd-head-dim`            | `C-1792148f` | `core/rope.py`                     | RED     |
+| `sequence-penalty-fields`      | `C-360e6ef6` | `serving/schemas.py`               | RED     |
+| `sampler-empty-guard`          | `C-1e89fb28` | `data/modules/map_base.py`         | RED     |
+| `ddp-cpu-warning`              | `C-5fe7cf3a` | `training/distributed/parallel.py` | RED     |
+| `eval-interval-boundary`       | `C-3ef533e0` | `training/core/callbacks.py`       | RED     |
+| `export-input-shape-clamp`     | `C-1efa9503` | `export/_wrapper.py`               | RED     |
+| `chat-empty-generation-prefix` | `C-dee5e939` | `serving/chat_template.py`         | RED     |
+| `printable-corpus-specials`    | `C-d9f3faef` | `runtime/tokenizer_factory.py`     | RED     |
+| `decoder-kwargs-norm-first`    | `C-af9409c5` | `runtime/model_factory.py`         | RED     |
+| `mla-latent-projection-dims`   | `C-fe20581e` | `core/attn/mla.py`                 | RED     |
+| `decoder-kv-cache-import`      | `C-5b419944` | `models/decoder.py`                | RED     |
+
+### Custom mutations (round 6)
+
+| Mutation                      | Record       | Source file                   | Verdict |
+| ----------------------------- | ------------ | ----------------------------- | ------- |
+| `sparse-with-flash-attn`      | `C-2f4c15dc` | `models/decoder.py`           | RED     |
+| `tokenizer-vocab-overrun`     | `C-eebb4bc9` | `training/train.py`           | RED     |
+| `peft-zero-adapter-refusal`   | `C-8f04402e` | `core/peft/registry.py`       | RED     |
+| `rope-scalar-start-pos`       | `C-a59efa3a` | `core/attn/mha.py`            | RED     |
+| `adalora-qr-low-precision`    | `C-73709db1` | `core/adalora.py`             | RED     |
+| `adalora-orth-reg-raw-params` | `C-74243aa2` | `core/adalora.py`             | RED     |
+| `eager-eos-halt`              | `C-86481345` | `generation/eager.py`         | RED     |
+| `batch-zero-budget-stop`      | `C-3a0b70f1` | `generation/eager.py`         | RED     |
+| `generation-engine-window`    | `C-0c32a1a6` | `serving/routers/generate.py` | RED     |
+| `factory-builder-signature`   | `C-9c4ac772` | `runtime/model_factory.py`    | RED     |
+| `engine-tensorboard-import`   | `C-819c34ad` | `training/core/engine.py`     | RED     |
+
+### Custom mutations (round 7)
+
+| Mutation                           | Record       | Source file                       | Verdict |
+| ---------------------------------- | ------------ | --------------------------------- | ------- |
+| `advantages-population-std`        | `C-496663d3` | `training/rlhf/rollout_buffer.py` | RED     |
+| `plateau-needs-validation-warning` | `C-11790747` | `training/core/config.py`         | RED     |
+| `kl-shifted-state-mask`            | `C-5267f4f9` | `training/rlhf/ppo_trainer.py`    | RED     |
+| `qat-resume-signature`             | `C-4a7d628c` | `training/core/engine.py`         | RED     |
+| `rms-norm-fp32-accumulation`       | `C-eca728ce` | `core/rms_norm.py`                | RED     |
+| `reward-model-fully-masked`        | `C-6e5d2583` | `training/tasks/reward_task.py`   | RED     |
+| `awq-nonfinite-weights`            | `C-ef7537ce` | `quantization/awq.py`             | RED     |
+| `gptq-effective-group-clamp`       | `C-a2b99c55` | `quantization/gptq.py`            | RED     |
+| `gptq-forward-input-dtype`         | `C-9fe6e479` | `quantization/_gptq_layer.py`     | RED     |
+| `sdpa-float-additive-mask`         | `C-9a00c90c` | `core/attn/sdpa.py`               | RED     |
+| `mlp-plugin-signature-filter`      | `C-b05bf008` | `core/transformer_block.py`       | RED     |
+
+### Custom mutations (round 8)
+
+| Mutation                     | Record       | Source file                        | Verdict |
+| ---------------------------- | ------------ | ---------------------------------- | ------- |
+| `shard-key-zero-workers`     | `C-39888150` | `data/stream_state.py`             | RED     |
+| `serving-config-bounds`      | `C-3ee67968` | `serving/config.py`                | RED     |
+| `mla-rejects-kv-heads`       | `C-6a8fdd54` | `core/attn/mla.py`                 | RED     |
+| `registry-impl-keys`         | `C-dacf458f` | `models/config.py`                 | RED     |
+| `stop-list-cap`              | `C-3725d593` | `serving/schemas.py`               | RED     |
+| `yaml-unknown-keys`          | `C-07e41590` | `training/core/config.py`          | RED     |
+| `pe-odd-hidden-size`         | `C-2b4822ab` | `core/positional_encoding.py`      | RED     |
+| `pe-non-persistent-buffer`   | `C-0fb5b35e` | `core/positional_encoding.py`      | RED     |
+| `perplexity-ignore-index`    | `C-0af25dce` | `evaluation/metrics/perplexity.py` | RED     |
+| `perplexity-all-ignored-inf` | `C-30410188` | `evaluation/metrics/perplexity.py` | RED     |
+| `q4-0-negative-reciprocal`   | `C-4d692267` | `export/gguf/quant.py`             | RED     |
+
+The cross-endpoint `presence_penalty` schema block is also non-unique; the harness mirrors
+`verify_guards.py` by replacing the first occurrence and records that in the verdict line.
+
+## 6. Not covered, and why
+
+Sixteen guard-verified defects stay `example-guard` (the two compat-loader guards moved to
+`property-testable` in round 2). The existing regression tests pin them; the reason they
+were not converted:
+
+| Guard                                                                                                      | Why not a property test                                                                                                                                        |
+| ---------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `qat-with-peft`                                                                                            | needs a PEFT-wrapped model plus the QAT task path (training integration)                                                                                       |
+| `cpu-compile`                                                                                              | requires an actual `torch.compile` run; slow and environment-dependent                                                                                         |
+| `responses-stream-semaphore`                                                                               | async streaming route with semaphore/timeout behaviour; needs an event loop and server surface                                                                 |
+| `batched-logits-processor`                                                                                 | batched backend integration; the defect is a missing forwarded argument                                                                                        |
+| `chat-checks-its-schema`                                                                                   | HTTP route logging behaviour                                                                                                                                   |
+| `multimodal-shifted-loss`                                                                                  | needs a multimodal task model forward to observe the loss                                                                                                      |
+| `dpo-reference-persisted`, `dpo-reference-not-overwritten`, `grpo-reference-persisted`                     | reference-model checkpoint save/resume round trips (IO + training task)                                                                                        |
+| `moe-noncontiguous-reshape`, `prefix-cache-pins-blocks`, `stage-prefix-atomic-validation`                  | added by concurrent work; their fixes are uncommitted and their source files are in flight, so no mutation can be recorded safely yet                          |
+| `dense-negative-start-pos`, `paged-update-single-row`, `paged-layer-step-tokens`, `sampling-finite-logits` | added by the lead from formal counterexamples during round 2; source files are uncommitted and/or barred from mutation, so the guard tests remain the evidence |
+
+The 31 `unclassified` records are 20 `src/` fixes that shipped without a test in this tree
+plus 11 unlinked changelog-only entries. They are listed with ids and root causes in
+`tests/property/bug_registry.py`; the checker's `--list-property-tests` output does not
+claim them.
+
+### Round-3 additions (13 records)
+
+Round 3 converted 10 example-guard records and 3 unclassified records; each test has a
+directed mutation in the custom-mutation table (section 5).
+
+| Bug id       | New property test                                                                                       | Property asserted                                            |
+| ------------ | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| `C-10ce123f` | `test_compat_architecture.py::test_hidden_act_is_mapped_to_the_mlp_activation`                          | `hidden_act` maps to `mlp_activation`; default silu          |
+| `C-15b26343` | `test_compat_architecture.py::test_unsupported_qwen_variants_are_not_silently_mapped`                   | Qwen2-MoE / Qwen3 variants route to unknown, not dense       |
+| `C-dc991088` | `test_compat_architecture.py::test_unsupported_sentinels_refuse_a_weight_mapping`                       | mixtral/unknown sentinels raise instead of using Llama rules |
+| `C-1dedf87b` | `test_config_validation_round3.py::test_lr_accepts_both_spellings`                                      | `lr` and the legacy underscore spelling are one field        |
+| `C-8bb275e0` | `test_config_validation_round3.py::test_data_max_seq_len_must_be_positive`                              | non-positive `max_seq_len` is rejected                       |
+| `C-8ec730b7` | `test_config_validation_round3.py::test_a_non_finite_or_non_positive_rope_theta_is_refused`             | NaN/inf/<=0 `rope_theta` is rejected                         |
+| `C-ae887e3f` | `test_config_validation_round3.py::test_num_kv_heads_is_validated_once_for_every_backend`               | GQA divisibility validated once for all backends             |
+| `C-7c89bb2f` | `test_serving_scheduler_round3.py::test_schedule_returns_a_snapshot_not_the_internal_list`              | `schedule()` returns a snapshot, not the internal list       |
+| `C-a6ceddcd` | `test_tokenizer_and_gguf_round3.py::test_an_empty_explicit_corpus_stays_empty`                          | explicit empty corpus is honored; `None` means default       |
+| `C-189b94cf` | `test_tokenizer_and_gguf_round3.py::test_writer_alignment_must_match_the_spec`                          | GGUF alignment below 32 is rejected                          |
+| `C-60c8dcb2` | `test_export_and_serving_schemas_round3.py::test_every_generation_endpoint_accepts_presence_penalty`    | `presence_penalty` exists on every generation endpoint       |
+| `C-0778cff2` | `test_export_and_serving_schemas_round3.py::test_the_export_wrapper_forces_use_cache_false_and_unwraps` | export wrapper forces `use_cache=False` and unwraps          |
+| `C-0e0a5160` | `test_cli_registration_round3.py::test_every_documented_root_command_answers_help`                      | `migrate-ckpt` is a root command with a positional path      |
+
+### Round-4 additions (13 records)
+
+Round 4 converted 10 example-guard records and 3 unclassified records.
+
+| Bug id       | New property test                                                                           | Property asserted                                          |
+| ------------ | ------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| `C-251444a1` | `test_config_guards_round4.py::test_log_interval_and_prefetch_factor_must_be_positive`      | `log_interval` / `prefetch_factor` must be positive        |
+| `C-e7721553` | `test_config_guards_round4.py::test_ppo_response_budget_must_be_positive`                   | a non-positive PPO response budget is refused              |
+| `C-f4c795e8` | `test_config_guards_round4.py::test_kl_coef_warns_only_without_a_reference_model`           | `kl_coef` warns exactly when there is no reference model   |
+| `C-3b799085` | `test_config_guards_round4.py::test_hf_only_knobs_warn_on_a_non_hf_source`                  | HF-only data knobs warn on a local source, quietly on `hf` |
+| `C-6e2d9e17` | `test_config_guards_round4.py::test_every_hashlib_algorithm_name_is_accepted`               | every `hashlib.algorithms_available` name is accepted      |
+| `C-6b4a82c4` | `test_config_guards_round4.py::test_optimization_suboptions_warn_when_their_switch_is_off`  | compile/AMP sub-options warn when the switch is off        |
+| `C-80e902ed` | `test_config_guards_round4.py::test_peft_suboptions_warn_when_their_switch_is_off`          | PEFT sub-options (incl. BitFit) warn when ignored          |
+| `C-9984b3b9` | `test_config_guards_round4.py::test_a_data_window_longer_than_the_model_context_is_refused` | data window longer than the model context names both keys  |
+| `C-94ba8786` | `test_schemas_and_fingerprint_round4.py::test_the_new_spelling_wins_and_is_never_dropped`   | `max_completion_tokens` folds into `max_tokens`            |
+| `C-15ce11af` | `test_schemas_and_fingerprint_round4.py::test_the_descriptor_is_stable_and_address_free`    | callable descriptors are deterministic and address-free    |
+| `C-4cbeaab5` | `test_core_and_alias_round4.py::test_a_provided_norm_instance_is_moved_to_the_model_dtype`  | a provided norm instance follows the model dtype           |
+| `C-7288407c` | `test_core_and_alias_round4.py::test_a_backend_that_manages_its_own_cache_may_return_none`  | a self-managed cache may return `(output, None)`           |
+| `C-6a9325e4` | `test_core_and_alias_round4.py` (legacy underscore spelling)                                | legacy underscore spelling survives config-dict validation |
+
+### Round-5 additions (12 records)
+
+Round 5 converted 10 example-guard records and 2 unclassified records.
+
+| Bug id       | New property test                                                                                      | Property asserted                                  |
+| ------------ | ------------------------------------------------------------------------------------------------------ | -------------------------------------------------- |
+| `C-844ac63c` | `test_config_and_core_guards_round5.py::test_sparse_attention_parameters_are_validated_at_config_time` | attn_sparse params validated at config time        |
+| `C-1792148f` | `test_config_and_core_guards_round5.py::test_rope_rejects_odd_head_dimensions`                         | RoPE refuses an odd head_dim                       |
+| `C-360e6ef6` | `test_config_and_core_guards_round5.py::test_sequence_carries_the_penalty_and_stop_fields`             | Sequence carries penalties, logit_bias and stop    |
+| `C-1e89fb28` | `test_config_and_core_guards_round5.py::test_an_empty_train_sampler_fails_loudly`                      | a zero-sample train sampler fails loudly           |
+| `C-5fe7cf3a` | `test_config_and_core_guards_round5.py::test_ddp_fsdp_on_cpu_warns_when_ranks_are_lost`                | DDP/FSDP CPU degradation warns when ranks are lost |
+| `C-3ef533e0` | `test_config_and_core_guards_round5.py::test_evaluation_callback_refuses_a_zero_interval`              | EvaluationCallback refuses a zero interval         |
+| `C-1efa9503` | `test_config_and_core_guards_round5.py::test_export_input_shape_is_clamped_to_the_model_context`       | export dummy shape is clamped to the context       |
+| `C-dee5e939` | `test_serving_chat_and_tokenizer_round5.py::test_an_explicit_empty_chat_prefix_is_honoured`            | an explicit empty chat prefix is honoured          |
+| `C-d9f3faef` | `test_serving_chat_and_tokenizer_round5.py::test_the_printable_corpus_tokenizer_can_stop_generation`   | printable-corpus tokenizer declares stop specials  |
+| `C-af9409c5` | `test_flags_mla_import_round5.py::test_every_model_defining_flag_reaches_the_decoder_kwargs`           | every model-defining flag reaches the constructor  |
+| `C-fe20581e` | `test_flags_mla_import_round5.py::test_mla_latent_projections_compress_and_restore_the_hidden_size`    | MLA latent projections compress and restore        |
+| `C-5b419944` | `test_flags_mla_import_round5.py::test_kv_cache_is_importable_at_runtime_from_the_decoder_module`      | KVCache is importable at runtime from the decoder  |
+
+### Round-6 additions (11 records)
+
+Round 6 converted 10 example-guard records and 1 unclassified record.
+
+| Bug id       | New property test                                                                                   | Property asserted                                     |
+| ------------ | --------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| `C-2f4c15dc` | `test_config_and_peft_round6.py::test_a_sparse_scheme_requires_a_backend_that_honours_the_mask`     | sparse scheme refuses flash_attn (mask ignored)       |
+| `C-eebb4bc9` | `test_config_and_peft_round6.py::test_a_tokenizer_larger_than_the_model_vocabulary_is_refused`      | tokenizer vocabulary larger than the model is refused |
+| `C-8f04402e` | `test_config_and_peft_round6.py::test_apply_peft_refuses_a_model_where_the_method_adapts_nothing`   | apply_peft refuses a model with nothing to adapt      |
+| `C-a59efa3a` | `test_config_and_peft_round6.py::test_rope_positions_handle_an_int_or_scalar_tensor_start`          | traced scalar start_pos behaves like an int           |
+| `C-73709db1` | `test_config_and_peft_round6.py::test_orthonormalization_works_in_low_precision`                    | QR orthonormalization works for fp16/bf16             |
+| `C-74243aa2` | `test_config_and_peft_round6.py::test_orth_reg_loss_penalises_the_raw_parameters`                   | orth_reg_loss penalises raw P/Q, not QR factors       |
+| `C-86481345` | `test_generation_round6.py::test_eager_stream_halts_on_eos_and_excludes_the_junk_after_it`          | eager stream halts on EOS with no junk tail           |
+| `C-3a0b70f1` | `test_generation_round6.py::test_a_zero_token_budget_with_a_stop_sequence_returns_the_prompt`       | zero budget + stop returns the prompt, no crash       |
+| `C-0c32a1a6` | `test_generation_round6.py::test_generation_bounds_cover_the_engine_window`                         | generation bounds cover the engine KV window          |
+| `C-9c4ac772` | `test_factory_and_import_round6.py::test_factory_shapes_kwargs_to_the_registered_builder`           | factory shapes kwargs to the builder signature        |
+| `C-819c34ad` | `test_factory_and_import_round6.py::test_the_training_engine_imports_without_tensorboard_installed` | the training engine imports without tensorboard       |
+
+### Round-7 additions (11 records)
+
+Round 7 converted 11 example-guard records; the remaining `unclassified` records are non-behavioural (typing/static checks, Hub-network paths, GPU-only paths, or files owned by the concurrent work).
+
+| Bug id       | New property test                                                                             | Property asserted                                    |
+| ------------ | --------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| `C-496663d3` | `test_rlhf_config_round7.py::test_advantage_normalization_stays_finite_for_a_single_element`  | advantage normalisation stays finite for one element |
+| `C-11790747` | `test_rlhf_config_round7.py::test_plateau_schedule_warns_without_validation`                  | plateau schedule warns without validation            |
+| `C-5267f4f9` | `test_rlhf_config_round7.py::test_kl_masks_the_states_that_predict_response_tokens`           | KL masks the states predicting response tokens       |
+| `C-4a7d628c` | `test_rlhf_config_round7.py::test_a_qat_resume_records_the_quantizer_signature`               | a QAT resume records the quantizer signature         |
+| `C-eca728ce` | `test_core_quant_round7.py::test_rms_norm_does_not_collapse_large_half_precision_inputs`      | RMSNorm survives large fp16/bf16 inputs              |
+| `C-6e5d2583` | `test_core_quant_round7.py::test_reward_model_refuses_a_fully_masked_row`                     | a fully-masked reward row fails loudly               |
+| `C-ef7537ce` | `test_core_quant_round7.py::test_quantizers_refuse_non_finite_weights`                        | AWQ/GPTQ refuse non-finite weights                   |
+| `C-a2b99c55` | `test_core_quant_round7.py::test_group_size_is_validated_against_the_effective_clamped_group` | group size validated against the effective clamp     |
+| `C-9fe6e479` | `test_core_quant_round7.py::test_a_quantized_forward_returns_the_input_dtype`                 | quantized forward returns the input dtype            |
+| `C-9a00c90c` | `test_core_quant_round7.py::test_a_float_additive_mask_matches_its_boolean_equivalent`        | float additive sdpA mask is honoured                 |
+| `C-b05bf008` | `test_plugin_kwargs_round7.py::test_a_narrow_mlp_plugin_builds_a_block`                       | a narrow third-party MLP plugin builds               |
+
+### Round-8 additions (11 records)
+
+Round 8 converted 11 example-guard records; the remaining `unclassified` records are still non-behavioural (typing/static checks, Hub-network paths, GPU-only paths, or files owned by the concurrent work).
+
+| Bug id       | New property test                                                                        | Property asserted                                  |
+| ------------ | ---------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| `C-39888150` | `test_pe_and_shard_round8.py::test_a_zero_worker_count_cannot_form_a_shard_key`          | a zero worker count cannot form a shard key        |
+| `C-3ee67968` | `test_config_validation_round8.py::test_serving_numeric_knobs_are_bounded`               | serving numeric knobs are bounded                  |
+| `C-6a8fdd54` | `test_config_validation_round8.py::test_mla_refuses_kv_heads_it_cannot_implement`        | MLA refuses kv heads it cannot implement           |
+| `C-dacf458f` | `test_config_validation_round8.py::test_registry_backed_model_config_keys_are_validated` | registry-backed model config keys are validated    |
+| `C-3725d593` | `test_config_validation_round8.py::test_more_than_four_stop_sequences_are_refused`       | the four-stop-sequence cap is enforced             |
+| `C-07e41590` | `test_config_validation_round8.py::test_unknown_yaml_keys_are_rejected_with_context`     | unknown YAML keys are rejected, env stays tolerant |
+| `C-2b4822ab` | `test_pe_and_shard_round8.py::test_sinusoidal_pe_handles_odd_hidden_sizes`               | sinusoidal PE handles odd hidden sizes             |
+| `C-0fb5b35e` | `test_pe_and_shard_round8.py::test_the_sine_table_is_not_persisted`                      | the sine table is not persisted                    |
+| `C-0af25dce` | `test_perplexity_round8.py::test_ignore_index_masks_padded_targets`                      | perplexity ignore_index masks padded targets       |
+| `C-30410188` | `test_perplexity_round8.py::test_an_all_ignored_batch_reports_inf_not_nan`               | an all-ignored batch reports inf, not NaN          |
+| `C-4d692267` | `test_gguf_quant_round8.py::test_the_reciprocal_handles_negative_scales`                 | Q4_0 reciprocal handles negative scales            |
+
+The 60 non-code fix commits and 4 non-code changelog bullets are excluded, not silently
+dropped: section 2 lists them and their reasons.
+
+## 7. Limitations
+
+- **The guard table and CHANGELOG moved under this work.** `scripts/verify_guards.py` had
+  39 guards when the task started. Concurrent work added three (`moe-noncontiguous-reshape`,
+  `prefix-cache-pins-blocks`, `stage-prefix-atomic-validation`), and the lead added four
+  more from formal counterexamples (`dense-negative-start-pos`, `paged-update-single-row`,
+  `paged-layer-step-tokens`, `sampling-finite-logits`), so the generated registry holds
+  **46 guard records** and 27 unique Fixed bullets. Numbers above are as of that generation.
+  The checker fails with an explicit message if the guard table and the registry drift;
+  regenerate with `inventory.py --write` after guard changes.
+- Guard-to-commit linkage is a heuristic (literal pickaxe, whitespace-tolerant, prefers
+  `fix` commits). 11 guards are unlinked; their records use a curated or guard-derived
+  root-cause sentence and say so in `reason`.
+- Commit records are one per fix commit and 11 released-version changelog entries stay
+  unlinked, so the 530 total is an upper bound on distinct defects.
+- Rounds 2-8 selected cheap, CPU-only, pure-function/state-machine defects. The 84
+  converted records are those where the fix commit's diff gives a small, portable mutation;
+  defects whose trigger needs HTTP, IO, distributed collectives or a real model forward
+  were left as example guards.
+- Root cause/impact for commit records are extracted from the commit body's first two
+  bullets, first sentence only (240-character cap). A body-less commit falls back to its
+  subject.
+- **One guard anchor went stale during round 4.** A concurrent refactor renamed the
+  streaming buffer in `data/datasets/streaming.py` (`token_buffer` → `buffer`), so the
+  `streaming-tail-kept` entry in `scripts/verify_guards.py` no longer matches its source.
+  The property test still covers the defect (verified RED in round 1), but
+  `just verify-guards` will report STALE until that guard's anchor is updated by its owner.
+  In round 5 that guard also lost its commit linkage, so its former commit record
+  (`dd66718c`) is now counted separately — one reason the total moved from 530 to 531.
+- `CHANGELOG.md` `### Changed` / `### Security` sections are not scraped as defect
+  records; they mix features, audits and documentation with bug narratives.
+- The mutation harness rewrites `src/` in place for the duration of one test run. It is a
+  developer tool, not part of the test suite, and it restores the original bytes in a
+  `finally` block. After this run, none of the files it mutated (weight mapping, eager
+  generation, accuracy/generation metrics, runner, presets, distributed config, registry,
+  PTQ size, prefix cache) appear in `git status --porcelain -- src/`; the remaining entries
+  belong to concurrent lead/teammate work.
+- The property suite is CPU-only and does not exercise GPU-only paths.
+
+## 8. Reproduction summary
+
+```bash
+# suite (all green, no network, CPU)
+uv run --frozen pytest tests/property -q
+
+# registry gate (exit 0 = consistent)
+uv run --frozen python scripts/check_bug_property_registry.py
+
+# inventory counts used above
+uv run python tests/property/inventory.py --stats
+
+# mutation matrix (30 guard + 84 custom -> RED)
+uv run python tests/property/mutation_harness.py
+
+# raw source counts
+git log --format='%s' | awk 'tolower($0) ~ /^fix/' | wc -l                 # 561 fix commits
+grep -c 'Guard(' scripts/verify_guards.py                                  # 46 guards
+```
