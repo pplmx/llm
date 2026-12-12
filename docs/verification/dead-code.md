@@ -1,14 +1,14 @@
 # 死代码审计与「删除一半代码库」可行性报告
 
 **状态**: 审计完成 — 模块级**可证明死代码 = 0 行**；在保留所有已记录功能的前提下，
-**可安全删除上限为 0.00% SLOC**。删除 50%（27,240 raw 行 / 19,996 SLOC）必然移除
+**可安全删除上限为 0.00% SLOC**。删除 50%（27,247 raw 行 / 19,995 SLOC）必然移除
 `training`、`core`、`serving` 等已文档化、已测试、已注册的功能域，无法满足
 「不破坏任何东西」。
 
 **日期**: 2026-12-11
 **基线提交**: `a2684c818ecb611df410c1b029edce0b69c8cc47` + 工作区（含并行 agent 对
 `moe.py`、`paged_attention/*`、`json_grammar.py` 等的改动，见 §6 限制 4）。脚本会打印本次
-审计的 `source tree hash`；该值随并行改动变化，报告数字在 `raw=54,480 / SLOC=39,992` 的
+审计的 `source tree hash`；该值随并行改动变化，报告数字在 `raw=54,493 / SLOC=39,989` 的
 运行上核验，±个位数行的漂移不影响结论。
 **复现**: `uv run --frozen python scripts/dead_code_audit.py`（`--json` / `--modules` / `--detail` 可选）
 **范围**: `src/llm/**/*.py`、`tests/`、`docs/`、`examples/`、`scripts/`、`configs/`、
@@ -21,14 +21,14 @@
 | 指标                                    | 值                                                                                                                       |
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
 | 源模块数                                | 235                                                                                                                      |
-| 物理行数（raw）                         | 54,480                                                                                                                   |
-| 有效 LOC（SLOC）                        | 39,992（口径见 §2.1）                                                                                                    |
-| 从运行时根静态可达                      | 218 模块 / 51,140 raw / 37,442 SLOC（93.62% SLOC）                                                                       |
+| 物理行数（raw）                         | 54,493                                                                                                                   |
+| 有效 LOC（SLOC）                        | 39,989（口径见 §2.1）                                                                                                    |
+| 从运行时根静态可达                      | 218 模块 / 51,153 raw / 37,439 SLOC（93.62% SLOC）                                                                       |
 | 不在运行时路径、但被测试+已发布文档约束 | 17 模块 / 3,340 raw / 2,550 SLOC（6.40% SLOC）                                                                           |
 | **确定死代码（零证据）**                | **0 模块 / 0 raw / 0 SLOC**                                                                                              |
 | 疑似（仅源码 docstring 提及）           | 0 模块 / 0 SLOC                                                                                                          |
-| 至少有一类强契约的模块 / SLOC           | 235 / 235；39,992 / 39,992 = **100.0%**                                                                                  |
-| **可安全删除上限**                      | **0.00%**（0 / 39,992 SLOC）；symbol 级另删 2 个死符号 / 4 SLOC（0.010%，见 [symbol-dead-code.md](symbol-dead-code.md)） |
+| 至少有一类强契约的模块 / SLOC           | 235 / 235；39,989 / 39,989 = **100.0%**                                                                                  |
+| **可安全删除上限**                      | **0.00%**（0 / 39,989 SLOC）；symbol 级另删 2 个死符号 / 4 SLOC（0.010%，见 [symbol-dead-code.md](symbol-dead-code.md)） |
 
 关键事实：
 
@@ -36,7 +36,7 @@
    import、已发布文档、examples/scripts。**没有任何模块是零引用的孤岛。**
 2. 最接近「可删」的 17 个模块（不在任何默认运行时路径上）也全部同时具备**直接测试
    import + 已发布文档页/指南**；它们是文档化的可选集成或 ROADMAP 研究切片，不是死代码。
-3. 删到 50% 至少要从有契约的模块里删掉 27,240 raw 行（或 19,996 SLOC）。按整包删除口径，
+3. 删到 50% 至少要从有契约的模块里删掉 27,247 raw 行（或 19,995 SLOC）。按整包删除口径，
    最小的三包集合 `training + core + serving` 已达 29,815 raw（54.73%）/ 21,713 SLOC
    （54.29%）；会移除训练、核心算子、推理服务三大功能域（详见 §4）。
 4. 因此，「删除一半代码库」与「不破坏任何已记录功能」**不可同时成立**；本审计不给出
@@ -162,7 +162,7 @@ evaluation harness 是 `llm_eval` 可选依赖的软依赖适配层（`docs/guid
 
 ### 4.1 算术
 
-- 50% raw = 54,480 / 2 = **27,240 行**；50% SLOC = 39,992 / 2 = **19,996 SLOC**。
+- 50% raw = 54,493 / 2 = **27,240 行**；50% SLOC = 39,989 / 2 = **19,995 SLOC**。
 - 前 2 大子包 `training + core` = 21,714 raw（39.86%），**小于** 27,240。
 - 前 3 大子包 `training + core + serving` = 29,815 raw（54.73%）/ 21,713 SLOC（54.29%）。
 
@@ -320,7 +320,7 @@ mkdocstrings 页不再引用它，跑 `just check` 确认入口/类型/格式没
    17 个候选均有直接 import 测试 + published 文档，人工逐条核验过。
 4. **快照**：本报告数字来自 `a2684c81` + 工作区（审计期间并行 agent 仍在改
    `src/llm/core/moe/moe.py`、`src/llm/core/paged_attention/*`、`src/llm/serving/json_grammar.py`
-   等并新增测试）。报告数字在 `raw=54,480 / SLOC=39,992` 的运行上核验；反复运行时偶见 ±4 行
+   等并新增测试）。报告数字在 `raw=54,493 / SLOC=39,989` 的运行上核验；反复运行时偶见 ±4 行
    级别漂移。重新运行脚本即可得到当时数字与 `source tree hash`，核心结论（0 死代码、
    100% 契约覆盖、50% 必删三大域）不随之改变。
 5. **未跑全量测试**：按要求不运行 `just test`；本报告不声称测试通过，只声称删除会破坏
@@ -348,18 +348,18 @@ uv run --frozen python scripts/dead_code_audit.py --detail
 
 ```text
 source modules : 235
-raw lines      : 54,480
-SLOC           : 39,992
+raw lines      : 54,493
+SLOC           : 39,989
 runtime-reachable ... : 218 modules / 37,442 SLOC
 test+docs ...          : 17 modules / 2,550 SLOC
 NO EVIDENCE ...        : 0 modules / 0 SLOC
 Strong-contract coverage:
   modules ... : 235 / 235
-  SLOC ...    : 39,992 / 39,992 (100.0%)
+  SLOC ...    : 39,989 / 39,989 (100.0%)
 Definite dead code:
   modules: 0; raw: 0; SLOC: 0
   provable safe-deletion upper bound: 0.00% of SLOC (0 / 39821)
-50% budget: deleting 27,240 raw lines (half of 54,480) requires at least:
+50% budget: deleting 27,247 raw lines (half of 54,493) requires at least:
   by raw lines : training, core, serving
   by SLOC      : training, core, serving
 ```

@@ -23,7 +23,7 @@ O(tokens × top_k) 次 device→host 同步。消除它以后，8192 tokens 单�
 ## 为什么「删一半」不可行
 
 - 235 个模块全部至少有一类强契约（运行时 import、entry point、直接测试、已发布文档、examples）。
-- 50% = 27,240 raw 行；最小的整包删除集 `training + core + serving` 已是 29,815 raw（54.73%），
+- 50% = 27,247 raw 行；最小的整包删除集 `training + core + serving` 已是 29,815 raw（54.73%），
   会移除训练、核心算子、推理服务及其测试/ADR/文档。
 - symbol 级补充审计只找到 2 个确定死符号（4 SLOC）；公开零引用符号按契约不判死。
 
@@ -34,8 +34,8 @@ O(tokens × top_k) 次 device→host 同步。消除它以后，8192 tokens 单�
 
 分类来自 `tests/property/inventory.py` 的机械规则：
 
-- **property-testable（114）**：有 Hypothesis 性质测试，且尽可能经过 mutation 验证；
-- **example-guard（386）**：已有行为/回归测试，但缺陷依赖 HTTP、真实 IO、线程时序或一次性
+- **property-testable（163）**：有 Hypothesis 性质测试，且尽可能经过 mutation 验证；
+- **example-guard（340）**：已有行为/回归测试，但缺陷依赖 HTTP、真实 IO、线程时序或一次性
   工具流程，难以写成便宜且确定的性质；
 - **unclassified（31）**：没有定位到测试的 src 修复；报告逐条列明，未伪装成已覆盖。
 
@@ -47,12 +47,12 @@ O(tokens × top_k) 次 device→host 同步。消除它以后，8192 tokens 单�
 - `proved` 只指：有限状态穷举覆盖声明状态空间，或写出了可复核的代数/归纳步骤；不是对任意
   规模/任意输入的证明。
 - `tested` 是抽样，不等同证明；`unproven` 保留而不粉饰。
-- 92 条覆盖主要组件，但没有形式化整个训练/推理系统的所有假设（例如线程交错、驱动行为、
+- 120 条覆盖主要组件，但没有形式化整个训练/推理系统的所有假设（例如线程交错、驱动行为、
   真实硬件故障）。
 
 ## 当前仍可推进的工作
 
-1. 继续转换 386 + 31 条记录中的可性质化项；
+1. 继续转换 340 + 31 条记录中的可性质化项；
 2. 评估 prefill paged gather 的 engine 级收益、RoPE `position_ids.max().item()` 等剩余热点；
 3. 对 proved 不变量做独立复核与 ADR 对照，修正隐含前提；
 4. 在不破坏功能前提下继续做 symbol 级死代码清理（目前上限约 0.010%）。
