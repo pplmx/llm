@@ -41,6 +41,57 @@ class _ParameterCollection(nn.Module):
             self.register_parameter(f"param_{index}", param)
 
 
+def build_scheduler_from_training_config(training: Any, optimizer: optim.Optimizer) -> LRScheduler | None:
+    """Build the shared step/cosine/plateau scheduler for LM-style tasks.
+
+    ``LanguageModelingTask`` and ``RewardTask`` had byte-identical 40-line
+    implementations; keeping two copies meant fixes to the warmup/plateau
+    contract could drift. Both now delegate here.
+    """
+    scheduler_type = training.scheduler_type
+
+    # ReduceLROnPlateau is NOT an LRScheduler, so it cannot compose with the
+    # LinearLR warmup (SequentialLR requires LRScheduler items). The engine
+    # special-cases its metric-based step (val/avg loss). Before the config
+    # advertised ``step``/``plateau`` but built no scheduler, silently training
+    # at constant LR.
+    if scheduler_type == "plateau":
+        return optim.lr_scheduler.ReduceLROnPlateau(
+            optimizer,
+            mode="min",
+            factor=0.5,
+            patience=max(1, training.epochs // 5),
+        )
+
+    if scheduler_type == "step":
+        main_scheduler = optim.lr_scheduler.StepLR(
+            optimizer,
+            step_size=max(1, training.epochs // 2),
+            gamma=0.5,
+        )
+    elif scheduler_type == "cosine":
+        main_scheduler = optim.lr_scheduler.CosineAnnealingLR(
+            optimizer,
+            T_max=max(1, training.epochs - training.warmup_epochs),
+            eta_min=training.lr * 0.1,
+        )
+    else:
+        # Unknown/unsupported scheduler type: run at constant LR.
+        return None
+
+    if training.warmup_epochs > 0:
+        warmup_scheduler = optim.lr_scheduler.LinearLR(
+            optimizer, start_factor=1e-6, end_factor=1.0, total_iters=training.warmup_epochs
+        )
+        return optim.lr_scheduler.SequentialLR(
+            optimizer,
+            [warmup_scheduler, main_scheduler],
+            milestones=[training.warmup_epochs],
+        )
+
+    return main_scheduler
+
+
 class TrainingTask(abc.ABC, CheckpointContributor):
     """
     An abstract base class for defining a training task.

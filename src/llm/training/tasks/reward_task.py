@@ -15,7 +15,7 @@ from torch.optim.lr_scheduler import LRScheduler
 
 from llm.models.decoder import DecoderModel
 from llm.runtime import ModelFactory
-from llm.training.tasks.base_task import TrainingTask
+from llm.training.tasks.base_task import TrainingTask, build_scheduler_from_training_config
 
 
 class RewardModel(nn.Module):
@@ -133,45 +133,7 @@ class RewardTask(TrainingTask):
 
     @override
     def build_scheduler(self, optimizer: optim.Optimizer) -> LRScheduler | None:
-        scheduler_type = self.config.training.scheduler_type
-
-        # ReduceLROnPlateau is NOT an LRScheduler (cannot compose with the
-        # LinearLR warmup); the engine special-cases its metric-based step.
-        # Before the config advertised step/plateau but no
-        # scheduler was built, silently training at constant LR.
-        if scheduler_type == "plateau":
-            return optim.lr_scheduler.ReduceLROnPlateau(
-                optimizer,
-                mode="min",
-                factor=0.5,
-                patience=max(1, self.config.training.epochs // 5),
-            )
-
-        if scheduler_type == "step":
-            main_scheduler = optim.lr_scheduler.StepLR(
-                optimizer,
-                step_size=max(1, self.config.training.epochs // 2),
-                gamma=0.5,
-            )
-        elif scheduler_type == "cosine":
-            main_scheduler = optim.lr_scheduler.CosineAnnealingLR(
-                optimizer,
-                T_max=max(1, self.config.training.epochs - self.config.training.warmup_epochs),
-                eta_min=self.config.training.lr * 0.1,
-            )
-        else:
-            return None
-
-        if self.config.training.warmup_epochs > 0:
-            warmup_scheduler = optim.lr_scheduler.LinearLR(
-                optimizer, start_factor=1e-6, end_factor=1.0, total_iters=self.config.training.warmup_epochs
-            )
-            return optim.lr_scheduler.SequentialLR(
-                optimizer,
-                [warmup_scheduler, main_scheduler],
-                milestones=[self.config.training.warmup_epochs],
-            )
-        return main_scheduler
+        return build_scheduler_from_training_config(self.config.training, optimizer)
 
     @override
     def build_criterion(self) -> nn.Module:
