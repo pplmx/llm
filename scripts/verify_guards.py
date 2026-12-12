@@ -384,6 +384,35 @@ GUARDS: tuple[Guard, ...] = (
         broken="            if True:",
         test="tests/core/test_adapter.py",
     ),
+    # IA3 had the same nested-disable bug as the adapter path: every call
+    # re-snapshotted the active (one) scale, so the next enable restored ones
+    # and the trained multiplier was gone.
+    Guard(
+        name="disable-ia3-idempotent",
+        source="src/llm/core/ia3.py",
+        fixed='            if getattr(module, "_original_ia3_l", None) is None:\n                module._original_ia3_l = module.ia3_l.detach().clone()',
+        broken="            if True:\n                module._original_ia3_l = module.ia3_l.detach().clone()",
+        test="tests/core/test_ia3_disable_nested.py",
+    ),
+    # Pipeline LM loss: a fully padded batch (all ignored labels) used to turn
+    # CE into 0/0 and feed NaN into the schedule; the serial path already raised.
+    Guard(
+        name="pipeline-loss-all-ignored",
+        source="src/llm/training/distributed/pipeline.py",
+        fixed="    if bool((shift_labels == -100).all().item()):",
+        broken="    if False:",
+        test="tests/training/distributed/test_pipeline_loss_guards.py",
+    ),
+    # State-dict namespace normalization: a mixed compiled/plain dict used a
+    # dict comprehension and silently dropped one value (DEF-10); ambiguous
+    # namespaces now fail before a checkpoint load can lose a parameter.
+    Guard(
+        name="state-dict-mixed-namespace-collision",
+        source="src/llm/training/distributed/parallel.py",
+        fixed="            if plain in stripped:",
+        broken="            if False:",
+        test="tests/training/distributed/test_state_dict_namespace.py",
+    ),
     # --- MoE routing: shape contract and prefix-cache block lifetime ----------
     #
     # ``view`` requires a contiguous input. The MoE layer sits after a

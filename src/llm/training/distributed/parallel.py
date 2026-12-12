@@ -543,7 +543,16 @@ def _strip_compile_prefix(state_dict: dict[str, Any]) -> dict[str, Any]:
     prefixed form loadable.
     """
     if any(key.startswith("_orig_mod.") for key in state_dict):
-        return {key.removeprefix("_orig_mod."): value for key, value in state_dict.items()}
+        stripped: dict[str, Any] = {}
+        for key, value in state_dict.items():
+            plain = key.removeprefix("_orig_mod.")
+            if plain in stripped:
+                # A mixed dict can contain both ``_orig_mod.a`` and ``a``;
+                # silently overwriting one value drops a weight and the load
+                # reports success. The namespace is ambiguous -> fail loud.
+                raise ValueError(f"state_dict has conflicting compiled/plain keys for {plain!r}")
+            stripped[plain] = value
+        return stripped
     return state_dict
 
 
@@ -591,12 +600,17 @@ def _align_state_dict_keys(state_dict: dict[str, Any], expected_keys: Iterable[s
     already agree, and it also accepts the legacy prefixed form.
     """
     prefixed_expected = any(key.startswith("_orig_mod.") for key in expected_keys)
-    prefixed_state = any(key.startswith("_orig_mod.") for key in state_dict)
-    if prefixed_state and not prefixed_expected:
-        return {key.removeprefix("_orig_mod."): value for key, value in state_dict.items()}
-    if not prefixed_state and prefixed_expected:
-        return {f"_orig_mod.{key}": value for key, value in state_dict.items()}
-    return state_dict
+    if not any(key.startswith("_orig_mod.") for key in state_dict):
+        if prefixed_expected:
+            return {f"_orig_mod.{key}": value for key, value in state_dict.items()}
+        return state_dict
+
+    # Normalize first (this raises on a mixed ``_orig_mod.a`` + ``a`` dict),
+    # then add the prefix back only when the live module expects it.
+    plain = _strip_compile_prefix(state_dict)
+    if prefixed_expected:
+        return {f"_orig_mod.{key}": value for key, value in plain.items()}
+    return plain
 
 
 def model_for_checkpoint_io(model: nn.Module) -> nn.Module:

@@ -254,7 +254,17 @@ def disable_ia3(model: nn.Module) -> None:
     """
     for module in model.modules():
         if isinstance(module, IA3Linear):
-            module._original_ia3_l = module.ia3_l.detach().clone()
+            # A merged wrapper already applies the identity (the scale was
+            # folded into the base weight and ia3_l zeroed to ones), so there is
+            # nothing to disable or snapshot.
+            if getattr(module, "_merged_ia3_l", None) is not None:
+                continue
+            # Snapshot only on the FIRST disable. Unconditionally cloning on
+            # every call made a nested disable store ones, so the following
+            # enable restored ones and the trained scale was lost with no error
+            # (DEF-8; the LoRA/adapter paths already had this guard).
+            if getattr(module, "_original_ia3_l", None) is None:
+                module._original_ia3_l = module.ia3_l.detach().clone()
             with torch.no_grad():
                 module.ia3_l.fill_(1.0)
 

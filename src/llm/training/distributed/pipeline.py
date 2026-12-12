@@ -26,6 +26,7 @@ the monolithic :meth:`DecoderModel.forward` uses (``use_cache=False``,
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from typing import Any, cast
 
@@ -99,10 +100,20 @@ def lm_shift_loss(
     scaling the standard loop applies to the loss must instead be folded
     into the schedule's own loss).
     """
+    if not math.isfinite(scale) or scale <= 0:
+        raise ValueError(f"scale must be finite and > 0, got {scale!r}")
     shift_logits = logits[..., :-1, :].contiguous()
     shift_labels = labels[..., 1:].contiguous()
     if shift_labels.numel() == 0:
         raise ValueError("sequence length must be > 1 for next-token language modeling")
+    # Reject the input contract that makes CE 0/0 before the schedule runs:
+    # every shifted label ignored (fully padded batch / no valid target window)
+    # yields NaN. This must be an explicit label check rather than a
+    # ``torch.isfinite(loss)`` check: torch's pipeline metadata inference calls
+    # this loss with EMPTY ``inference_target`` tensors, whose (all-NaN) logits
+    # would trip a finite-loss guard even though the real batch is healthy.
+    if bool((shift_labels == -100).all().item()):
+        raise ValueError("pipeline loss has no valid next-token targets (all labels ignored)")
     return criterion(shift_logits.view(-1, shift_logits.size(-1)), shift_labels.view(-1)) / scale
 
 
