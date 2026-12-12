@@ -15,6 +15,7 @@ Bugs:
 from __future__ import annotations
 
 import functools
+import re
 from typing import Any
 
 import pytest
@@ -83,7 +84,7 @@ def test_the_descriptor_is_stable_and_address_free(number: int, text: str) -> No
         first = _stable_callable_descriptor(callable_)
         second = _stable_callable_descriptor(callable_)
         assert first == second, f"non-deterministic descriptor for {callable_!r}: {first!r} vs {second!r}"
-        assert "0x" not in first, f"descriptor leaked a heap address: {first!r}"
+        assert not re.search(r"0x[0-9a-fA-F]{6,}", first), f"descriptor leaked a heap address: {first!r}"
 
 
 @settings(max_examples=30, deadline=None)

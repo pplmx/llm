@@ -30,13 +30,13 @@ uv run python tests/property/mutation_harness.py    # mutation matrix
 
 | Source                             | Raw       | Kept as records | Excluded    |
 | ---------------------------------- | --------- | --------------- | ----------- |
-| `scripts/verify_guards.py` guards  | 46        | 46              | 0           |
+| `scripts/verify_guards.py` guards  | 49        | 49              | 0           |
 | Git subjects starting with `fix`   | 561       | 501 code fixes  | 60 non-code |
 | `CHANGELOG.md` `### Fixed` bullets | 29 unique | 25 code entries | 4 non-code  |
 
-**Total records: 531** (46 guard records `G-*`, 474 commit records `C-*`, 11 changelog-only
-records `CH-*`). Of these, **114 are `property-testable`**: 30 guard-verified defects plus 84
-records converted from `example-guard`/`unclassified` over rounds 2-8.
+**Total records: 534** (49 guard records `G-*`, 474 commit records `C-*`, 11 changelog-only
+records `CH-*`). Of these, **163 are `property-testable`**: all 49 guard-verified defects plus
+114 records converted from `example-guard`/`unclassified` over rounds 2-13.
 
 Rules, all mechanical (implemented in `tests/property/inventory.py`):
 
@@ -45,7 +45,7 @@ Rules, all mechanical (implemented in `tests/property/inventory.py`):
    for the commit that introduced the fixed text (literal pickaxe over the source path,
    falling back to the whole tree, tolerant of whitespace reformatting, preferring a
    `fix`-subject commit, and also accepting the commit that *removed* the broken text).
-   34 of 46 guards link to a fix commit; those commits are then removed from the
+   40 of 49 guards link to a fix commit; those commits are then removed from the
    commit-only bucket so a guard-verified defect is counted once.
 2. **Fix commits**: `git log` subjects starting with `fix`, one record per commit. A commit
    that touches `src/` is a code fix; a commit that does not is non-code and is excluded
@@ -92,22 +92,22 @@ housekeeping rather than a runtime defect).
 
 ## 3. Classification
 
-| Status              | Records | Meaning                                                      |
-| ------------------- | ------- | ------------------------------------------------------------ |
-| `property-testable` | 114     | Covered by a hypothesis property in `tests/property/`        |
-| `example-guard`     | 386     | An example/behavioural regression test exists; not converted |
-| `unclassified`      | 31      | No test located for the record                               |
-| `non-code`          | 0       | Excluded — see section 2; never emitted as a record          |
+| Status              | Records | Meaning                                                       |
+| ------------------- | ------- | ------------------------------------------------------------- |
+| `property-testable` | 163     | Covered by a hypothesis property or a guard's regression test |
+| `example-guard`     | 340     | An example/behavioural regression test exists; not converted  |
+| `unclassified`      | 31      | No test located for the record                                |
+| `non-code`          | 0       | Excluded — see section 2; never emitted as a record           |
 
-`example-guard` breaks down as 16 guard records plus 370 commit records whose commit
-shipped a regression test in the same change. `unclassified` is 20 `src/`-touching fix
+`example-guard` is now 340 commit records whose commit shipped a regression test in the
+same change; every guard record is mapped. `unclassified` is 20 `src/`-touching fix
 commits with no test in the tree (by module: `core` 4, `quantization` 3, `serving` /
 `distributed` 2 each, and one each in the remaining modules) plus the 11 unlinked
 changelog-only records.
 
-## 4. Property-testable defects (114)
+## 4. Property-testable defects (163)
 
-One representative test per record; 62 further test functions in the same files support
+One representative test per record; 77 further test functions in the same files support
 these entries without being individually claimed (the checker prints them as a note).
 Reproduce the list with
 `uv run --frozen python scripts/check_bug_property_registry.py --list-property-tests`.
@@ -188,17 +188,24 @@ run.
 uv run python tests/property/mutation_harness.py
 ```
 
-Result: **114 mapped mutations (30 guard + 84 custom), 110 detected in this run, 4 skipped**
-(exit 0; every runnable mutation RED). All four skips are the harness refusing to rewrite a
-file that already had uncommitted concurrent changes: All four skips are the harness refusing to rewrite a
-file that already had uncommitted concurrent changes:
+Result: **163 mapped mutations (49 guard + 114 custom), 155 detected in this run, 8 skipped**
+(exit 0; no GREEN or STALE). All skips are the harness refusing to rewrite a source file that
+already has uncommitted changes:
 
-| Skipped mutation              | Dirty source                 | Round it was verified RED |
-| ----------------------------- | ---------------------------- | ------------------------- |
-| `sampling-temperature-finite` | `generation/sampling.py`     | round 1                   |
-| `fused-penalties-finite`      | `generation/sampling.py`     | round 1                   |
-| `streaming-tail-kept`         | `data/datasets/streaming.py` | round 1                   |
-| `prefix-hash-int-ids`         | `serving/batch_engine.py`    | round 2                   |
+| Skipped mutation                       | Dirty source                       | Status                                                      |
+| -------------------------------------- | ---------------------------------- | ----------------------------------------------------------- |
+| `disable-ia3-idempotent`               | `core/ia3.py`                      | new guard; the lead verified it RED with a manual mutation. |
+| `pipeline-loss-all-ignored`            | `training/distributed/pipeline.py` | new guard; the lead verified it RED with a manual mutation. |
+| `state-dict-mixed-namespace-collision` | `training/distributed/parallel.py` | new guard; the lead verified it RED with a manual mutation. |
+| `lm-task-length-guards`                | `training/tasks/lm_task.py`        | verified RED in an earlier clean-tree run.                  |
+| `zero-subset-optimizer`                | `training/tasks/base_task.py`      | verified RED in an earlier clean-tree run.                  |
+| `qat-with-peft`                        | `training/tasks/lm_task.py`        | verified RED in an earlier clean-tree run.                  |
+| `ddp-cpu-warning`                      | `training/distributed/parallel.py` | verified RED in an earlier clean-tree run.                  |
+| `reward-model-fully-masked`            | `training/tasks/reward_task.py`    | verified RED in an earlier clean-tree run.                  |
+
+Every other guard and every custom mutation is RED (155/155). All skipped entries are still
+mapped to their tests and counted as `property-testable`; only harness execution was blocked
+by the uncommitted source files. No safety check was bypassed to make the numbers green.
 
 This run also caught a latent weakness in an older test: the `pad == eos` property only
 reached its discriminating branch when hypothesis happened to draw matching ids, so the
@@ -360,6 +367,21 @@ verdict.
 | `perplexity-all-ignored-inf` | `C-30410188` | `evaluation/metrics/perplexity.py` | RED     |
 | `q4-0-negative-reciprocal`   | `C-4d692267` | `export/gguf/quant.py`             | RED     |
 
+### Custom mutations (round 11)
+
+| Mutation                       | Record       | Source file                        | Verdict |
+| ------------------------------ | ------------ | ---------------------------------- | ------- |
+| `metrics-nonfinite-ratio`      | `C-04f3efb3` | `serving/metrics.py`               | RED     |
+| `generation-metric-alignment`  | `C-96cc2c89` | `evaluation/metrics/generation.py` | RED     |
+| `lora-merge-output-preserving` | `C-ac7e414e` | `core/lora.py`                     | RED     |
+| `lora-merge-idempotent`        | `C-da34cf61` | `core/lora.py`                     | RED     |
+| `peft-blank-target-patterns`   | `C-f6f39920` | `core/peft/types.py`               | RED     |
+| `mlp-intermediate-size-guard`  | `C-17fe9af5` | `core/mlp.py`                      | RED     |
+| `rope-ntk-formula`             | `C-fe9311eb` | `core/rope.py`                     | RED     |
+| `synthetic-dedicated-rng`      | `C-242cc9a6` | `data/modules/synthetic.py`        | RED     |
+| `tokenizer-marker-fastpath`    | `C-ecab9aa8` | `tokenization/simple_tokenizer.py` | RED     |
+| `batch-left-pad-mask`          | `C-bcf36d58` | `generation/eager.py`              | RED     |
+
 The cross-endpoint `presence_penalty` schema block is also non-unique; the harness mirrors
 `verify_guards.py` by replacing the first occurrence and records that in the verdict line.
 
@@ -500,6 +522,83 @@ Round 8 converted 11 example-guard records; the remaining `unclassified` records
 | `C-30410188` | `test_perplexity_round8.py::test_an_all_ignored_batch_reports_inf_not_nan`               | an all-ignored batch reports inf, not NaN          |
 | `C-4d692267` | `test_gguf_quant_round8.py::test_the_reciprocal_handles_negative_scales`                 | Q4_0 reciprocal handles negative scales            |
 
+### Round-10 additions (16 mapped guards + 3 new guards)
+
+Round 10 mapped every remaining `verify_guards.py` entry. Six had an existing regression test outside `tests/property/` (the guard table's own test); ten gained a property test in `tests/property/test_guards_round10.py`. The lead also added a 47th guard, `disable-ia3-idempotent`, a 48th, `pipeline-loss-all-ignored`, and a 49th, `state-dict-mixed-namespace-collision`, all mapped to their regression tests. The checker now accepts a guard record whose test is exactly that guard's regression test.
+
+| Guard                                  | Test                                                                                                            | Property asserted                                       |
+| -------------------------------------- | --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| `moe-noncontiguous-reshape`            | `tests/core/moe/test_moe_routing_properties.py::test_non_contiguous_input_is_accepted`                          | strided input is reshaped, not viewed                   |
+| `prefix-cache-pins-blocks`             | `tests/core/test_paged_prefix_pinning.py::test_prefix_blocks_survive_owner_cow_and_replayer_free`               | pinned prefix blocks survive COW and replay             |
+| `stage-prefix-atomic-validation`       | `tests/core/test_paged_prefix_pinning.py::test_stage_prefix_with_dangling_block_is_atomic`                      | stage-prefix validation is atomic                       |
+| `paged-update-single-row`              | `tests/core/test_cache_input_guards.py::test_paged_multi_row_update_is_rejected_before_any_state_change`        | multi-row paged update is rejected before writing       |
+| `paged-layer-step-tokens`              | `tests/core/test_cache_input_guards.py::test_paged_later_layer_with_a_different_token_count_is_rejected`        | per-layer token counts must agree                       |
+| `sampling-finite-logits`               | `tests/inference/test_sampling_nonfinite_logits.py`                                                             | greedy/probs sampling refuse non-finite logits          |
+| `batched-logits-processor`             | `tests/property/test_guards_round10.py::test_the_batched_backend_forwards_the_logits_processor`                 | batched backend forwards the constrained-decoding hook  |
+| `chat-checks-its-schema`               | `tests/property/test_guards_round10.py::test_the_chat_route_warns_when_a_reply_violates_its_schema`             | chat route warns on a schema-violating reply            |
+| `cpu-compile`                          | `tests/property/test_guards_round10.py::test_a_cpu_model_is_compiled_when_requested`                            | compile_model=True compiles on CPU                      |
+| `dense-negative-start-pos`             | `tests/property/test_guards_round10.py::test_a_negative_scalar_start_pos_is_rejected_before_any_write`          | negative start_pos is rejected before any write         |
+| `dpo-reference-not-overwritten`        | `tests/property/test_guards_round10.py::test_a_restored_dpo_reference_is_not_overwritten_by_the_policy`         | a restored DPO reference is not overwritten             |
+| `dpo-reference-persisted`              | `tests/property/test_guards_round10.py::test_the_dpo_reference_is_restored_from_checkpoint_state`               | the DPO reference round-trips through checkpoint state  |
+| `grpo-reference-persisted`             | `tests/property/test_guards_round10.py::test_the_grpo_reference_is_restored_from_checkpoint_state`              | the GRPO reference round-trips through checkpoint state |
+| `multimodal-shifted-loss`              | `tests/property/test_guards_round10.py::test_the_multimodal_loss_compares_each_state_with_the_next_label`       | multimodal loss uses next-token labels                  |
+| `qat-with-peft`                        | `tests/property/test_guards_round10.py::test_qat_is_applied_after_a_peft_method`                                | QAT still applies after a PEFT wrap                     |
+| `responses-stream-semaphore`           | `tests/property/test_guards_round10.py::test_the_responses_stream_holds_the_inference_semaphore`                | the streaming Responses route takes an inference slot   |
+| `disable-ia3-idempotent`               | `tests/core/test_ia3_disable_nested.py::test_nested_disable_restores_the_trained_scale`                         | nested disable restores the trained IA3 scale           |
+| `pipeline-loss-all-ignored`            | `tests/training/distributed/test_pipeline_loss_guards.py::test_all_ignored_labels_raise_before_cross_entropy`   | fully-ignored pipeline labels fail before cross-entropy |
+| `state-dict-mixed-namespace-collision` | `tests/training/distributed/test_state_dict_namespace.py::test_strip_rejects_duplicate_compiled_and_plain_keys` | compiled/plain key collisions are rejected              |
+
+### Round-11 additions (10 records)
+
+Round 11 converted 10 `example-guard` records; every test was mutation-checked RED.
+
+| Bug id       | New property test                                                                               | Property asserted                                |
+| ------------ | ----------------------------------------------------------------------------------------------- | ------------------------------------------------ |
+| `C-04f3efb3` | `test_metrics_peft_round11.py::test_a_non_finite_ratio_is_refused`                              | a non-finite KV-cache ratio is refused           |
+| `C-96cc2c89` | `test_metrics_peft_round11.py::test_generation_metrics_require_aligned_lists`                   | generation metrics require aligned lists         |
+| `C-ac7e414e` | `test_metrics_peft_round11.py::test_merging_lora_preserves_the_forward_output`                  | merging LoRA preserves the forward output        |
+| `C-da34cf61` | `test_metrics_peft_round11.py::test_merging_twice_then_unmerging_restores_the_original_base`    | a double merge then unmerge restores the base    |
+| `C-f6f39920` | `test_metrics_peft_round11.py::test_blank_target_patterns_are_rejected`                         | blank target_modules patterns are rejected       |
+| `C-17fe9af5` | `test_core_misc_round11.py::test_a_non_positive_intermediate_size_is_refused`                   | a non-positive intermediate_size is refused      |
+| `C-fe9311eb` | `test_core_misc_round11.py::test_ntk_scaling_changes_the_inverse_frequencies`                   | NTK scaling changes the inverse frequencies      |
+| `C-242cc9a6` | `test_core_misc_round11.py::test_synthetic_data_ignores_the_global_rng`                         | synthetic data ignores the global RNG            |
+| `C-ecab9aa8` | `test_core_misc_round11.py::test_an_unregistered_marker_falls_through_to_the_contextual_error`  | an unregistered marker uses the contextual error |
+| `C-bcf36d58` | `test_core_misc_round11.py::test_a_left_padded_batch_tells_the_model_which_columns_are_padding` | the batch path marks left-pad columns            |
+
+### Round-12 additions (10 records)
+
+Round 12 converted 10 `example-guard` records; every test was mutation-checked RED.
+
+| Bug id       | New property test                                                                               | Property asserted                            |
+| ------------ | ----------------------------------------------------------------------------------------------- | -------------------------------------------- |
+| `C-0c78d96f` | `test_metrics_guards_round12.py::test_bleu_scores_the_whole_corpus_not_just_the_first_sentence` | BLEU scores the whole corpus                 |
+| `C-9099aa72` | `test_metrics_guards_round12.py::test_empty_bleu_inputs_report_zero_instead_of_crashing`        | empty BLEU inputs report 0.0                 |
+| `C-22c12377` | `test_config_export_round12.py::test_dedup_knobs_warn_only_without_a_dedup_source`              | dedup knobs warn without a dedup source      |
+| `C-d39064a6` | `test_config_export_round12.py::test_rope_theta_warns_when_explicitly_set_without_rope`         | inert rope_theta warns                       |
+| `C-1a1fc697` | `test_config_export_round12.py::test_the_export_vocab_is_the_models_embedding_rows`             | export dummies are bounded by the real vocab |
+| `C-0653db5a` | `test_config_export_round12.py::test_the_export_records_the_models_live_norm_epsilon`           | the live norm epsilon round-trips            |
+| `C-2585e9d7` | `test_metrics_guards_round12.py::test_perplexity_scores_the_shared_prediction_horizon`          | perplexity scores the shared horizon         |
+| `C-a42a3789` | `test_config_export_round12.py::test_the_gguf_payload_refuses_non_finite_weights`               | GGUF payload refuses non-finite weights      |
+| `C-4ea80800` | `test_tokenizer_round12.py::test_the_normalizer_lowercases_only_when_asked`                     | lower-casing is opt-in                       |
+| `C-7136fb6a` | `test_tokenizer_round12.py::test_pad_id_keeps_a_literal_zero_pad_token`                         | a literal id-0 [PAD] beats the UNK fallback  |
+
+### Round-13 additions (10 records)
+
+Round 13 converted 10 `example-guard` records; every test was mutation-checked RED.
+
+| Bug id       | New property test                                                                                            | Property asserted                             |
+| ------------ | ------------------------------------------------------------------------------------------------------------ | --------------------------------------------- |
+| `C-848cb2fb` | `test_config_guards_round13.py::test_a_warmup_longer_than_the_run_warns`                                     | a warmup longer than the run warns            |
+| `C-12c993b2` | `test_config_guards_round13.py::test_switch_suboptions_warn_only_when_the_switch_is_off`                     | inert switch sub-options warn                 |
+| `C-25299a30` | `test_config_guards_round13.py::test_a_parallel_size_under_an_ignoring_strategy_warns`                       | unused parallel sizes warn                    |
+| `C-3a1325ba` | `test_config_guards_round13.py::test_an_empty_f1_batch_reports_zero`                                         | an empty F1 batch reports 0.0                 |
+| `C-82cf5d31` | `test_quant_hf_config_round13.py::test_a_constant_positive_block_keeps_its_value`                            | a constant K-quant block survives             |
+| `C-cc202f47` | `test_quant_hf_config_round13.py::test_the_q3_k_roundtrip_is_accurate_per_group`                             | Q3_K group scales are per-row                 |
+| `C-27b7e8fb` | `test_quant_hf_config_round13.py::test_the_hf_config_persists_the_norm_impl`                                 | norm_impl is persisted                        |
+| `C-caadede8` | `test_quant_hf_config_round13.py::test_the_hf_config_persists_the_sliding_window`                            | the sliding window is persisted               |
+| `C-19ca2ee8` | `test_quant_hf_config_round13.py::test_the_hf_config_persists_every_bias_flag`                               | bias flags are persisted                      |
+| `C-fdc60049` | `test_quant_hf_config_round13.py::test_the_published_dtype_falls_back_to_the_embedding_for_a_quantized_head` | the published dtype survives a quantized head |
+
 The 60 non-code fix commits and 4 non-code changelog bullets are excluded, not silently
 dropped: section 2 lists them and their reasons.
 
@@ -518,10 +617,11 @@ dropped: section 2 lists them and their reasons.
   root-cause sentence and say so in `reason`.
 - Commit records are one per fix commit and 11 released-version changelog entries stay
   unlinked, so the 530 total is an upper bound on distinct defects.
-- Rounds 2-8 selected cheap, CPU-only, pure-function/state-machine defects. The 84
+- Rounds 2-13 selected cheap, CPU-only, pure-function/state-machine defects. The 114
   converted records are those where the fix commit's diff gives a small, portable mutation;
-  defects whose trigger needs HTTP, IO, distributed collectives or a real model forward
-  were left as example guards.
+  the remaining 340 example-guard records are fix commits whose trigger needs HTTP, IO,
+  distributed collectives or a real model forward. Every guard record is mapped to a test
+  (property test or the guard's own regression test) and covered by the mutation matrix.
 - Root cause/impact for commit records are extracted from the commit body's first two
   bullets, first sentence only (240-character cap). A body-less commit falls back to its
   subject.
@@ -554,10 +654,10 @@ uv run --frozen python scripts/check_bug_property_registry.py
 # inventory counts used above
 uv run python tests/property/inventory.py --stats
 
-# mutation matrix (30 guard + 84 custom -> RED)
+# mutation matrix (49 guard + 114 custom -> RED)
 uv run python tests/property/mutation_harness.py
 
 # raw source counts
 git log --format='%s' | awk 'tolower($0) ~ /^fix/' | wc -l                 # 561 fix commits
-grep -c 'Guard(' scripts/verify_guards.py                                  # 46 guards
+grep -c 'Guard(' scripts/verify_guards.py                                  # 47 guards
 ```

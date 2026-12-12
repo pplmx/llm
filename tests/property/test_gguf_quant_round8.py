@@ -43,9 +43,11 @@ def test_q4_0_block_scale_is_the_signed_extreme_over_eight(blocks: list[float]) 
     block = np.array(blocks, dtype=np.float32)
     scale = float(_q4_0_block_scales(block.reshape(1, GGML_BLOCK_SIZE))[0])
 
+    # The quantizer works in fp32; compare against the same conversion, not the
+    # original Python floats (1.9999999999999996 rounds to 2.0 there).
     amax = 0.0
     signed_extreme = 0.0
-    for value in blocks:
+    for value in block.tolist():
         if amax < abs(value):  # strict: a tie keeps the earlier value, like ggml's loop
             amax = abs(value)
             signed_extreme = value

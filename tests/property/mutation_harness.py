@@ -117,6 +117,66 @@ MAPPING: dict[str, tuple[str, ...]] = {
     "disable-adapter-idempotent": (
         f"{PROPERTY_TESTS}/test_adapter_idempotence.py::test_balanced_disable_enable_restores_the_trained_adapter",
     ),
+    # --- round 10: the remaining guard-table entries ---------------------
+    # Six guards already had regression tests outside tests/property.
+    "moe-noncontiguous-reshape": (
+        "tests/core/moe/test_moe_routing_properties.py::test_non_contiguous_input_is_accepted",
+    ),
+    "prefix-cache-pins-blocks": (
+        "tests/core/test_paged_prefix_pinning.py::test_prefix_blocks_survive_owner_cow_and_replayer_free",
+    ),
+    "stage-prefix-atomic-validation": (
+        "tests/core/test_paged_prefix_pinning.py::test_stage_prefix_with_dangling_block_is_atomic",
+    ),
+    "paged-update-single-row": (
+        "tests/core/test_cache_input_guards.py::test_paged_multi_row_update_is_rejected_before_any_state_change",
+    ),
+    "paged-layer-step-tokens": (
+        "tests/core/test_cache_input_guards.py::test_paged_later_layer_with_a_different_token_count_is_rejected",
+    ),
+    "sampling-finite-logits": (
+        "tests/inference/test_sampling_nonfinite_logits.py::test_greedy_sampling_refuses_non_finite_logits",
+        "tests/inference/test_sampling_nonfinite_logits.py::test_sampling_probs_refuses_non_finite_logits",
+    ),
+    # Ten guards gained a property test in tests/property/test_guards_round10.py.
+    "batched-logits-processor": (
+        f"{PROPERTY_TESTS}/test_guards_round10.py::test_the_batched_backend_forwards_the_logits_processor",
+    ),
+    "chat-checks-its-schema": (
+        f"{PROPERTY_TESTS}/test_guards_round10.py::test_the_chat_route_warns_when_a_reply_violates_its_schema",
+    ),
+    "cpu-compile": (f"{PROPERTY_TESTS}/test_guards_round10.py::test_a_cpu_model_is_compiled_when_requested",),
+    "dense-negative-start-pos": (
+        f"{PROPERTY_TESTS}/test_guards_round10.py::test_a_negative_scalar_start_pos_is_rejected_before_any_write",
+    ),
+    "dpo-reference-not-overwritten": (
+        f"{PROPERTY_TESTS}/test_guards_round10.py::test_a_restored_dpo_reference_is_not_overwritten_by_the_policy",
+    ),
+    "dpo-reference-persisted": (
+        f"{PROPERTY_TESTS}/test_guards_round10.py::test_the_dpo_reference_is_restored_from_checkpoint_state",
+    ),
+    "grpo-reference-persisted": (
+        f"{PROPERTY_TESTS}/test_guards_round10.py::test_the_grpo_reference_is_restored_from_checkpoint_state",
+    ),
+    "multimodal-shifted-loss": (
+        f"{PROPERTY_TESTS}/test_guards_round10.py::test_the_multimodal_loss_compares_each_state_with_the_next_label",
+    ),
+    "qat-with-peft": (f"{PROPERTY_TESTS}/test_guards_round10.py::test_qat_is_applied_after_a_peft_method",),
+    "responses-stream-semaphore": (
+        f"{PROPERTY_TESTS}/test_guards_round10.py::test_the_responses_stream_holds_the_inference_semaphore",
+    ),
+    # Lead added this guard with its regression test in round 10.
+    "disable-ia3-idempotent": (
+        "tests/core/test_ia3_disable_nested.py::test_nested_disable_restores_the_trained_scale",
+        "tests/core/test_ia3_disable_nested.py::test_disable_then_enable_then_disable_again_still_snapshots",
+    ),
+    "pipeline-loss-all-ignored": (
+        "tests/training/distributed/test_pipeline_loss_guards.py::test_all_ignored_labels_raise_before_cross_entropy",
+    ),
+    "state-dict-mixed-namespace-collision": (
+        "tests/training/distributed/test_state_dict_namespace.py::test_strip_rejects_duplicate_compiled_and_plain_keys",
+        "tests/training/distributed/test_state_dict_namespace.py::test_align_rejects_duplicate_compiled_and_plain_keys",
+    ),
 }
 
 
@@ -777,6 +837,229 @@ CUSTOM_MUTATIONS: tuple[Mutation, ...] = (
         "        return np.where(scale != 0, 1.0 / scale, 0.0)",
         "        return np.where(scale > 0, 1.0 / scale, 0.0)",
         (f"{PROPERTY_TESTS}/test_gguf_quant_round8.py::test_the_reciprocal_handles_negative_scales",),
+    ),
+    # --- round 11 --------------------------------------------------------
+    Mutation(
+        "metrics-nonfinite-ratio",
+        "src/llm/serving/metrics.py",
+        "        if not math.isfinite(ratio):",
+        "        if False:",
+        (f"{PROPERTY_TESTS}/test_metrics_peft_round11.py::test_a_non_finite_ratio_is_refused",),
+    ),
+    Mutation(
+        "generation-metric-alignment",
+        "src/llm/evaluation/metrics/generation.py",
+        "    if len(predictions) != len(references):",
+        "    if False:",
+        (f"{PROPERTY_TESTS}/test_metrics_peft_round11.py::test_generation_metrics_require_aligned_lists",),
+    ),
+    Mutation(
+        "lora-merge-output-preserving",
+        "src/llm/core/lora.py",
+        "            self.scaling = 0.0",
+        "            pass",
+        (f"{PROPERTY_TESTS}/test_metrics_peft_round11.py::test_merging_lora_preserves_the_forward_output",),
+    ),
+    Mutation(
+        "lora-merge-idempotent",
+        "src/llm/core/lora.py",
+        "        if self._merged_scaling is not None:\n            return",
+        "        if False:\n            return",
+        (
+            f"{PROPERTY_TESTS}/test_metrics_peft_round11.py::test_merging_twice_then_unmerging_restores_the_original_base",
+        ),
+    ),
+    Mutation(
+        "peft-blank-target-patterns",
+        "src/llm/core/peft/types.py",
+        "    blank = [p for p in patterns if not p or not p.strip()]",
+        "    blank = []",
+        (f"{PROPERTY_TESTS}/test_metrics_peft_round11.py::test_blank_target_patterns_are_rejected",),
+    ),
+    Mutation(
+        "mlp-intermediate-size-guard",
+        "src/llm/core/mlp.py",
+        "        if intermediate_size is not None and intermediate_size < 1:",
+        "        if False:",
+        (f"{PROPERTY_TESTS}/test_core_misc_round11.py::test_a_non_positive_intermediate_size_is_refused",),
+    ),
+    Mutation(
+        "rope-ntk-formula",
+        "src/llm/core/rope.py",
+        "            base = self.base * (self.scaling_factor ** (self.dim / (self.dim - 2)))",
+        "            base = self.base",
+        (f"{PROPERTY_TESTS}/test_core_misc_round11.py::test_ntk_scaling_changes_the_inverse_frequencies",),
+    ),
+    Mutation(
+        "synthetic-dedicated-rng",
+        "src/llm/data/modules/synthetic.py",
+        "        generator = torch.Generator()\n        generator.manual_seed(0)",
+        "        generator = None",
+        (f"{PROPERTY_TESTS}/test_core_misc_round11.py::test_synthetic_data_ignores_the_global_rng",),
+    ),
+    Mutation(
+        "tokenizer-marker-fastpath",
+        "src/llm/tokenization/simple_tokenizer.py",
+        "        if text in (self.pad_char, self.eos_char, self.bos_char) and text in self.stoi:",
+        "        if text in (self.pad_char, self.eos_char, self.bos_char):",
+        (
+            f"{PROPERTY_TESTS}/test_core_misc_round11.py::test_an_unregistered_marker_falls_through_to_the_contextual_error",
+        ),
+    ),
+    Mutation(
+        "batch-left-pad-mask",
+        "src/llm/generation/eager.py",
+        "            pad_mask[i, 0, 0, :pad_len] = True",
+        "            pass",
+        (
+            f"{PROPERTY_TESTS}/test_core_misc_round11.py::test_a_left_padded_batch_tells_the_model_which_columns_are_padding",
+        ),
+    ),
+    # --- round 12 --------------------------------------------------------
+    Mutation(
+        "bleu-corpus-scoring",
+        "src/llm/evaluation/metrics/generation.py",
+        "        refs = [list(references)]",
+        "        refs = [[r] for r in references]",
+        (
+            f"{PROPERTY_TESTS}/test_metrics_guards_round12.py::test_bleu_scores_the_whole_corpus_not_just_the_first_sentence",
+        ),
+    ),
+    Mutation(
+        "empty-bleu-inputs",
+        "src/llm/evaluation/metrics/generation.py",
+        "        if not predictions or not references:",
+        "        if False:",
+        (f"{PROPERTY_TESTS}/test_metrics_guards_round12.py::test_empty_bleu_inputs_report_zero_instead_of_crashing",),
+    ),
+    Mutation(
+        "dedup-knobs-warning",
+        "src/llm/training/core/config.py",
+        '        if self.data_source.startswith("dedup_"):',
+        "        if True:",
+        (f"{PROPERTY_TESTS}/test_config_export_round12.py::test_dedup_knobs_warn_only_without_a_dedup_source",),
+    ),
+    Mutation(
+        "rope-theta-inert-warning",
+        "src/llm/models/config.py",
+        '        if not self.use_rope and "rope_theta" in self.model_fields_set:',
+        "        if False:",
+        (f"{PROPERTY_TESTS}/test_config_export_round12.py::test_rope_theta_warns_when_explicitly_set_without_rope",),
+    ),
+    Mutation(
+        "export-vocab-bound",
+        "src/llm/export/_wrapper.py",
+        "    if isinstance(num_embeddings, int):\n        return num_embeddings",
+        "    if isinstance(num_embeddings, int):\n        return 100",
+        (f"{PROPERTY_TESTS}/test_config_export_round12.py::test_the_export_vocab_is_the_models_embedding_rows",),
+    ),
+    Mutation(
+        "gguf-norm-eps",
+        "src/llm/export/gguf/exporter.py",
+        "            if eps is not None:\n                return float(eps)",
+        "            if False:\n                return float(eps)",
+        (f"{PROPERTY_TESTS}/test_config_export_round12.py::test_the_export_records_the_models_live_norm_epsilon",),
+    ),
+    Mutation(
+        "perplexity-horizon",
+        "src/llm/evaluation/metrics/perplexity.py",
+        "        label_width = max(min(references.shape[1] - 1, _seq_len - 1), 0)",
+        "        label_width = max(references.shape[1] - 1, 0)",
+        (f"{PROPERTY_TESTS}/test_metrics_guards_round12.py::test_perplexity_scores_the_shared_prediction_horizon",),
+    ),
+    Mutation(
+        "gguf-nonfinite-weights",
+        "src/llm/export/gguf/writer.py",
+        "    if flat.size and not np.isfinite(flat).all():",
+        "    if False:",
+        (f"{PROPERTY_TESTS}/test_config_export_round12.py::test_the_gguf_payload_refuses_non_finite_weights",),
+    ),
+    Mutation(
+        "bpe-normalizer-lowercase",
+        "src/llm/tokenization/bpe_tokenizer.py",
+        "    if lowercase:",
+        "    if True:",
+        (f"{PROPERTY_TESTS}/test_tokenizer_round12.py::test_the_normalizer_lowercases_only_when_asked",),
+    ),
+    Mutation(
+        "bpe-pad-zero",
+        "src/llm/tokenization/bpe_tokenizer.py",
+        "        if pad_id is not None:\n            return pad_id",
+        "        if pad_id:\n            return pad_id",
+        (f"{PROPERTY_TESTS}/test_tokenizer_round12.py::test_pad_id_keeps_a_literal_zero_pad_token",),
+    ),
+    # --- round 13 --------------------------------------------------------
+    Mutation(
+        "warmup-longer-than-run-warning",
+        "src/llm/training/core/config.py",
+        "        if self.warmup_epochs > self.epochs:",
+        "        if False:",
+        (f"{PROPERTY_TESTS}/test_config_guards_round13.py::test_a_warmup_longer_than_the_run_warns",),
+    ),
+    Mutation(
+        "inert-switch-suboptions-warning",
+        "src/llm/training/core/config.py",
+        "            if getattr(self, master, False):\n                continue",
+        "            if False:\n                continue",
+        (f"{PROPERTY_TESTS}/test_config_guards_round13.py::test_switch_suboptions_warn_only_when_the_switch_is_off",),
+    ),
+    Mutation(
+        "unused-parallel-size-warning",
+        "src/llm/training/core/config.py",
+        "            if self.parallel_strategy in strategies:\n                continue",
+        "            if True:\n                continue",
+        (f"{PROPERTY_TESTS}/test_config_guards_round13.py::test_a_parallel_size_under_an_ignoring_strategy_warns",),
+    ),
+    Mutation(
+        "empty-f1-zero",
+        "src/llm/evaluation/metrics/accuracy.py",
+        '        if not predictions:\n            return {"f1": 0.0}',
+        '        if False:\n            return {"f1": 0.0}',
+        (f"{PROPERTY_TESTS}/test_config_guards_round13.py::test_an_empty_f1_batch_reports_zero",),
+    ),
+    Mutation(
+        "kquant-constant-block",
+        "src/llm/export/gguf/quant.py",
+        "    max_negmin = float(np.maximum(-mins, 0.0).max()) if mins.size else 0.0\n\n    if max_span == 0.0:",
+        "    max_negmin = float(np.maximum(-mins, 0.0).max()) if mins.size else 0.0\n\n    if False:",
+        (f"{PROPERTY_TESTS}/test_quant_hf_config_round13.py::test_a_constant_positive_block_keeps_its_value",),
+    ),
+    Mutation(
+        "q3-k-group-scale-axis",
+        "src/llm/export/gguf/quant.py",
+        "        max_abs = groups[np.arange(16), np.abs(groups).argmax(axis=1)]",
+        "        max_abs = groups[np.abs(groups).argmax(axis=1), np.arange(16)]",
+        (f"{PROPERTY_TESTS}/test_quant_hf_config_round13.py::test_the_q3_k_roundtrip_is_accurate_per_group",),
+    ),
+    Mutation(
+        "hf-config-norm-impl",
+        "src/llm/compat/hf_publisher.py",
+        '        "norm_impl": norm_impl,',
+        '        "norm_impl": "layer_norm",',
+        (f"{PROPERTY_TESTS}/test_quant_hf_config_round13.py::test_the_hf_config_persists_the_norm_impl",),
+    ),
+    Mutation(
+        "hf-config-sliding-window",
+        "src/llm/compat/hf_publisher.py",
+        "    if window_size is not None:",
+        "    if False:",
+        (f"{PROPERTY_TESTS}/test_quant_hf_config_round13.py::test_the_hf_config_persists_the_sliding_window",),
+    ),
+    Mutation(
+        "hf-config-bias-flags",
+        "src/llm/compat/hf_publisher.py",
+        '        "qkv_bias": qkv_bias,',
+        '        "qkv_bias": True,',
+        (f"{PROPERTY_TESTS}/test_quant_hf_config_round13.py::test_the_hf_config_persists_every_bias_flag",),
+    ),
+    Mutation(
+        "published-dtype-quantized-head",
+        "src/llm/compat/hf_publisher.py",
+        '    lm_head = getattr(model, "lm_head", None)\n    weight = getattr(lm_head, "weight", None)\n    if isinstance(weight, torch.Tensor):\n        return weight.dtype',
+        "    return model.lm_head.weight.dtype",
+        (
+            f"{PROPERTY_TESTS}/test_quant_hf_config_round13.py::test_the_published_dtype_falls_back_to_the_embedding_for_a_quantized_head",
+        ),
     ),
 )
 

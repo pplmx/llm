@@ -7,8 +7,9 @@ misspelled. This checker is the mechanical gate for that:
 * every status is one of the four documented values;
 * ids are unique and use the documented prefixes;
 * every record carries sources, a module, a root cause and an impact;
-* every ``property-testable`` record names a test FUNCTION that exists in an
-  ``tests/property/test_*.py`` file (parsed with ``ast``, not imported);
+* every ``property-testable`` record names a test FUNCTION that exists
+  (parsed with ``ast``, not imported): ``tests/property/test_*.py`` for
+  converted records, or the guard table's own regression test for a guard;
 * no two records claim the same property test;
 * the guard table in ``scripts/verify_guards.py`` and the registry agree in
   BOTH directions, so a new guard cannot be added without a record and a
@@ -47,13 +48,14 @@ def load_registry() -> tuple[object, ...]:
     return tuple(module.BUGS)
 
 
-def load_guard_names() -> set[str]:
+def load_guards() -> dict[str, str]:
+    """Guard name -> the guard table's own regression test path."""
     path = REPO_ROOT / "scripts" / "verify_guards.py"
     module = types.ModuleType("_verify_guards")
     module.__file__ = str(path)
     sys.modules[module.__name__] = module
     exec(compile(path.read_text(encoding="utf-8"), str(path), "exec"), module.__dict__)  # noqa: S102
-    return {guard.name for guard in module.GUARDS}
+    return {guard.name: guard.test for guard in module.GUARDS}
 
 
 def _test_function_exists(node: str) -> str | None:
@@ -76,7 +78,9 @@ def _test_function_exists(node: str) -> str | None:
     return None
 
 
-def validate(bugs: tuple[object, ...], guards: set[str]) -> tuple[list[str], dict[str, int], list[tuple[str, str]]]:
+def validate(
+    bugs: tuple[object, ...], guards: dict[str, str]
+) -> tuple[list[str], dict[str, int], list[tuple[str, str]]]:
     problems: list[str] = []
     statuses: Counter[str] = Counter()
     property_tests: list[tuple[str, str]] = []
@@ -116,7 +120,12 @@ def validate(bugs: tuple[object, ...], guards: set[str]) -> tuple[list[str], dic
                 problems.append(f"{identifier}: property-testable record has no test")
                 continue
             if not test.startswith("tests/property/test_"):
-                problems.append(f"{identifier}: property test {test!r} is not under tests/property/")
+                # Guard records may point at the guard table's own regression
+                # test, which can live in tests/core or tests/inference. The
+                # guard mutation still proves the test is discriminative.
+                guard_test = guards.get(identifier[2:]) if identifier.startswith("G-") else None
+                if guard_test is None or test.split("::")[0] != guard_test:
+                    problems.append(f"{identifier}: property test {test!r} is not under tests/property/")
             problem = _test_function_exists(test)
             if problem:
                 problems.append(f"{identifier}: {problem}")
@@ -131,11 +140,12 @@ def validate(bugs: tuple[object, ...], guards: set[str]) -> tuple[list[str], dic
 
     registry_guards = {identifier[2:] for identifier in seen_ids if identifier.startswith("G-")}
     problems.extend(
-        f"guard {name!r} is in verify_guards.py but has no registry record" for name in sorted(guards - registry_guards)
+        f"guard {name!r} is in verify_guards.py but has no registry record"
+        for name in sorted(set(guards) - registry_guards)
     )
     problems.extend(
         f"registry claims guard {name!r}, which verify_guards.py no longer has"
-        for name in sorted(registry_guards - guards)
+        for name in sorted(registry_guards - set(guards))
     )
 
     return problems, dict(statuses), property_tests
@@ -161,7 +171,7 @@ def main() -> int:
     args = parser.parse_args()
 
     bugs = load_registry()
-    guards = load_guard_names()
+    guards = load_guards()
     problems, statuses, property_tests = validate(bugs, guards)
 
     if args.list_property_tests:
