@@ -67,7 +67,11 @@ jobs:
                 # of NVIDIA wheels went.
                 uses: ./.github/actions/cpu-torch
                 with:
-                    groups: "--group dev"
+                    # `scripts/quantize_eval.py` imports `datasets`, which lives
+                    # in the `streaming` extra; `ty check scripts/` needs it
+                    # resolvable. Keep this in sync with the optional imports
+                    # the type-check surface actually reaches.
+                    groups: "--group dev --extra streaming"
                     quiet: "true"
 
             -   name: Check Code Formatting
