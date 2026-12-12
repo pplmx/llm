@@ -30,7 +30,7 @@ def test_every_documented_root_command_answers_help(command: str) -> None:
 
 def test_migrate_ckpt_takes_a_positional_path_argument() -> None:
     """A sub-application could not carry this positional; the root command can."""
-    result = CliRunner().invoke(app, ["migrate-ckpt", "--help"])
+    result = CliRunner().invoke(app, ["migrate-ckpt", "--help"], terminal_width=200)
     assert result.exit_code == 0
     assert "path" in result.output.lower(), f"migrate-ckpt lost its positional path argument:\n{result.output}"
     assert "--in-place" in result.output
