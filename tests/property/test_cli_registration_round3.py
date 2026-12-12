@@ -28,8 +28,18 @@ def test_every_documented_root_command_answers_help(command: str) -> None:
     assert result.exit_code == 0, f"`llm {command} --help` exited {result.exit_code}: {result.output[:200]}"
 
 
-def test_migrate_ckpt_takes_a_positional_path_argument() -> None:
-    """A sub-application could not carry this positional; the root command can."""
+def test_migrate_ckpt_takes_a_positional_path_argument(monkeypatch) -> None:
+    """A sub-application could not carry this positional; the root command can.
+
+    Typer forces a terminal whenever ``GITHUB_ACTIONS`` is set, and rich then
+    falls back to a narrow width and truncates ``--in-place``. Pin the width
+    and disable the forced terminal so the assertion checks the text rather
+    than the CI console geometry (same fix as the compression help tests).
+    """
+    import typer.rich_utils as rich_utils
+
+    monkeypatch.setattr(rich_utils, "FORCE_TERMINAL", False)
+    monkeypatch.setattr(rich_utils, "MAX_WIDTH", 200)
     result = CliRunner().invoke(app, ["migrate-ckpt", "--help"], terminal_width=200)
     assert result.exit_code == 0
     assert "path" in result.output.lower(), f"migrate-ckpt lost its positional path argument:\n{result.output}"
