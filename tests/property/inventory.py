@@ -389,6 +389,12 @@ MANUAL_PROPERTY_COVERAGE: dict[str, str] = {
     "C-d7dabcb3": "tests/property/test_registry_loader_eval_round41.py::test_registry_loader_warns_on_builtin_collision",
     "C-a4094a66": "tests/property/test_registry_loader_eval_round41.py::test_lm_task_rejects_nonpositive_batch_size",
     "C-bc9301bd": "tests/property/test_registry_loader_eval_round41.py::test_from_pretrained_rejects_unexpected_extra_keys",
+    # Round 42
+    "C-464594e6": "tests/property/test_publish_multimodal_f1_round42.py::test_save_pretrained_refuses_unmapped_weights",
+    "C-85c0a386": "tests/property/test_publish_multimodal_f1_round42.py::test_multimodal_validation_split_is_disjoint_from_train",
+    "C-38e58f26": "tests/property/test_publish_multimodal_f1_round42.py::test_multimodal_val_dataloader_serves_validation_split",
+    "C-20071f2f": "tests/property/test_publish_multimodal_f1_round42.py::test_multimodal_embed_dim_reaches_fusion_projection",
+    "C-8255be5e": "tests/property/test_publish_multimodal_f1_round42.py::test_f1_metric_names_eval_extra_when_sklearn_missing",
 }
 
 

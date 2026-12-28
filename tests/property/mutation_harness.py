@@ -1067,6 +1067,51 @@ CUSTOM_MUTATIONS: tuple[Mutation, ...] = (
             f"{PROPERTY_TESTS}/test_quant_hf_config_round13.py::test_the_published_dtype_falls_back_to_the_embedding_for_a_quantized_head",
         ),
     ),
+    # --- round 42: strict publish mapping, multimodal disjoint val split,
+    # fusion embed_dim and F1 sklearn install hint ---
+    Mutation(
+        "publish-strict-unmapped-weights",
+        "src/llm/compat/weight_mapping.py",
+        '        if strict:\n            # Publishing path: unmapped weights mean the checkpoint would be a\n            # STRICT SUBSET of the model. Measured on an MoE model\n            # (vocab=64, hidden=32, layers=2, heads=4, num_experts=4, top_k=2):\n            # 73,408 of 80,000 parameters (91.8%) vanished, the file could not\n            # be loaded back, and the caller saw success. A warning cannot carry\n            # that.\n            raise ValueError(\n                f"{len(unmapped)} weight(s) have no HuggingFace mapping for architecture "\n                f"{architecture!r} (first: {unmapped[:5]}). Publishing would silently drop them, "\n                "producing a checkpoint that cannot be loaded back. This architecture is not "\n                "supported for export."\n            )\n        logger.warning(f"Unmapped weights (ours -> HF): {unmapped[:10]}{\'...\' if len(unmapped) > 10 else \'\'}")',
+        '        if False:\n            raise ValueError("unmapped")\n        logger.warning(f"Unmapped weights (ours -> HF): {unmapped[:10]}")',
+        (f"{PROPERTY_TESTS}/test_publish_multimodal_f1_round42.py::test_save_pretrained_refuses_unmapped_weights",),
+    ),
+    Mutation(
+        "multimodal-disjoint-val-split",
+        "src/llm/multimodal/data.py",
+        "            self.val_dataset = TensorDataset(inputs[num:], labels[num:], modal_embeds[num:])",
+        "            self.val_dataset = self.train_dataset",
+        (
+            f"{PROPERTY_TESTS}/test_publish_multimodal_f1_round42.py::test_multimodal_validation_split_is_disjoint_from_train",
+        ),
+    ),
+    Mutation(
+        "multimodal-val-dataloader-split",
+        "src/llm/multimodal/data.py",
+        "        if self.val_dataset is None:\n            return None, None\n        sampler = DistributedSampler(\n            self.val_dataset, num_replicas=world_size, rank=rank, shuffle=False, drop_last=False\n        )\n        return self.build_dataloader(self.val_dataset, sampler, collate_fn=self._collate), sampler",
+        "        if self.train_dataset is None:\n            return None, None\n        sampler = DistributedSampler(\n            self.train_dataset, num_replicas=world_size, rank=rank, shuffle=False, drop_last=False\n        )\n        return self.build_dataloader(self.train_dataset, sampler, collate_fn=self._collate), sampler",
+        (
+            f"{PROPERTY_TESTS}/test_publish_multimodal_f1_round42.py::test_multimodal_val_dataloader_serves_validation_split",
+        ),
+    ),
+    Mutation(
+        "multimodal-fusion-embed-dim",
+        "src/llm/multimodal/task.py",
+        '            modal_dim=getattr(self.data_module, "embed_dim", None),',
+        "            modal_dim=None,",
+        (
+            f"{PROPERTY_TESTS}/test_publish_multimodal_f1_round42.py::test_multimodal_embed_dim_reaches_fusion_projection",
+        ),
+    ),
+    Mutation(
+        "f1-sklearn-install-hint",
+        "src/llm/evaluation/metrics/accuracy.py",
+        '        try:\n            sklearn_metrics = import_module("sklearn.metrics")\n        except ImportError as exc:\n            raise ImportError(\n                "scikit-learn is an optional evaluation dependency. Install with `pip install \'llm[eval]\'`."\n            ) from exc',
+        '        sklearn_metrics = import_module("sklearn.metrics")',
+        (
+            f"{PROPERTY_TESTS}/test_publish_multimodal_f1_round42.py::test_f1_metric_names_eval_extra_when_sklearn_missing",
+        ),
+    ),
     # --- round 41: plugin registry callable/overwrite/collision, LMTask
     # batch guard and hf_loader unexpected weights ---
     Mutation(
