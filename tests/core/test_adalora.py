@@ -394,6 +394,43 @@ class TestHelpers:
         ):
             assert m.scaling == original
 
+    def test_disable_twice_keeps_the_first_snapshot(self):
+        """A repeat disable must not overwrite the snapshot with the 0 it wrote."""
+        layer = AdaLoRALinear(nn.Linear(8, 8), init_rank=4, alpha=8.0)
+        original = layer.scaling
+        model = nn.Sequential(layer)
+
+        disable_adalora(model)
+        disable_adalora(model)
+        assert layer.scaling == 0.0
+        assert layer._original_scaling == original
+
+        enable_adalora(model)
+        assert layer.scaling == original
+        assert layer._original_scaling is None
+        enable_adalora(model)  # idempotent
+        assert layer.scaling == original
+
+    def test_disabling_a_merged_layer_does_not_erase_the_adapter(self):
+        """disabling a merged layer must keep the merge snapshot intact."""
+        layer = AdaLoRALinear(nn.Linear(8, 8), init_rank=4, alpha=8.0)
+        with torch.no_grad():
+            layer.lora_lambda.fill_(0.5)
+        model = nn.Sequential(layer)
+        original = layer.scaling
+
+        merge_adalora(model)
+        assert layer.scaling == 0.0
+        assert layer._merged_scaling == original
+        disable_adalora(model)
+        assert getattr(layer, "_original_scaling", None) is None
+        assert layer._merged_scaling == original
+
+        unmerge_adalora(model)
+        assert layer.scaling == original
+        enable_adalora(model)
+        assert layer.scaling == original
+
 
 class TestInitValidation:
     """Bad constructor arguments should raise with clear errors."""

@@ -17,6 +17,7 @@ import torch
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from llm.core.adalora import AdaLoRALinear, disable_adalora, enable_adalora
 from llm.core.adapter import AdapterLinear, disable_adapter, enable_adapter
 
 _FLOATS = st.floats(min_value=-2.0, max_value=2.0, allow_nan=False, allow_infinity=False)
@@ -59,4 +60,42 @@ def test_balanced_disable_enable_restores_the_trained_adapter(
     enable_adapter(model)
     torch.testing.assert_close(adapter.up.weight.detach(), trained_weight)
     torch.testing.assert_close(adapter.up.bias.detach(), trained_bias)
+    torch.testing.assert_close(model(sample).detach(), reference_output)
+
+
+@st.composite
+def _adalora_case(draw: st.DrawFn) -> tuple[torch.nn.Sequential, torch.Tensor, int]:
+    size = draw(st.integers(min_value=2, max_value=4))
+    rank = draw(st.integers(min_value=1, max_value=size))
+    alpha = draw(st.floats(min_value=0.1, max_value=16.0, allow_nan=False, allow_infinity=False))
+    disables = draw(st.integers(min_value=1, max_value=4))
+    layer = AdaLoRALinear(torch.nn.Linear(size, size), init_rank=rank, alpha=alpha)
+    with torch.no_grad():
+        layer.lora_lambda.fill_(0.5)
+        layer.lora_P.normal_(std=0.1)
+        layer.lora_Q.normal_(std=0.1)
+    sample = torch.tensor(draw(st.lists(_FLOATS, min_size=size, max_size=size))).reshape(1, size)
+    return torch.nn.Sequential(layer), sample, disables
+
+
+@settings(max_examples=20, deadline=None)
+@given(_adalora_case())
+def test_adalora_balanced_disable_enable_restores_the_adapter(
+    case: tuple[torch.nn.Sequential, torch.Tensor, int],
+) -> None:
+    """AdaLoRA had the same unconditional-snapshot bug as the adapter path."""
+    model, sample, disables = case
+    layer = model[0]
+    assert isinstance(layer, AdaLoRALinear)
+    original = layer.scaling
+    reference_output = model(sample).detach().clone()
+
+    for _ in range(disables):
+        disable_adalora(model)
+        assert layer.scaling == 0.0
+        assert getattr(layer, "_original_scaling", None) == original
+
+    enable_adalora(model)
+    assert layer.scaling == original
+    assert getattr(layer, "_original_scaling", None) is None
     torch.testing.assert_close(model(sample).detach(), reference_output)
