@@ -152,8 +152,7 @@ class QLoRALinear(nn.Module):
         self.scaling = alpha / rank
         self.block_size = block_size
 
-        # Store original dtype for dequantization
-        self.compute_dtype = base_layer.weight.dtype
+        dtype = base_layer.weight.dtype
         device = base_layer.weight.device
 
         # Quantize base weights to 4-bit NF4
@@ -170,8 +169,8 @@ class QLoRALinear(nn.Module):
             self.bias = None
 
         # LoRA adapters in full precision
-        self.lora_A = nn.Parameter(torch.empty(self.in_features, rank, device=device, dtype=self.compute_dtype))
-        self.lora_B = nn.Parameter(torch.empty(rank, self.out_features, device=device, dtype=self.compute_dtype))
+        self.lora_A = nn.Parameter(torch.empty(self.in_features, rank, device=device, dtype=dtype))
+        self.lora_B = nn.Parameter(torch.empty(rank, self.out_features, device=device, dtype=dtype))
 
         # Dropout for regularization
         self.lora_dropout = nn.Dropout(p=dropout) if dropout > 0 else nn.Identity()
@@ -211,6 +210,16 @@ class QLoRALinear(nn.Module):
         """Number of trainable LoRA parameters."""
         return self.lora_A.numel() + self.lora_B.numel()
 
+    @property
+    def compute_dtype(self) -> torch.dtype:
+        """Dtype used to dequantize the NF4 base weights.
+
+        Read from the live LoRA parameters so ``module.to(dtype)`` / ``.half()``
+        / ``.bfloat16()`` keep the dequantized base in sync with the converted
+        adapter parameters and inputs.
+        """
+        return self.lora_A.dtype
+
     def extra_repr(self) -> str:
         return (
             f"in={self.in_features}, out={self.out_features}, "
@@ -239,7 +248,8 @@ def apply_qlora(
                         If None, targets all nn.Linear layers.
 
     Returns:
-        The model with QLoRA applied (modified in-place)
+        The model with QLoRA applied (modified in-place), or the new
+        ``QLoRALinear`` wrapper when ``model`` itself is the targeted layer.
     """
     if target_modules is None:
         target_modules = []
@@ -257,8 +267,14 @@ def apply_qlora(
             replacements.append((name, module))
 
     # Apply replacements
+    result: nn.Module = model
     for name, module in replacements:
         qlora_layer = QLoRALinear(module, rank=rank, alpha=alpha, dropout=dropout, block_size=block_size)
+        if not name:
+            # The root module has no parent to hold the replacement; return
+            # the wrapper instead of nesting it under an empty attribute name.
+            result = qlora_layer
+            continue
 
         # Navigate to parent and replace
         parts = name.split(".")
@@ -267,7 +283,7 @@ def apply_qlora(
             parent = getattr(parent, part)
         setattr(parent, parts[-1], qlora_layer)
 
-    return model
+    return result
 
 
 def get_qlora_parameters(model: nn.Module):

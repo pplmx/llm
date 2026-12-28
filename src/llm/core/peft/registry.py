@@ -13,7 +13,7 @@ Usage:
     >>> import torch
     >>> from llm.core.peft import apply_peft, count_peft_parameters
     >>> model = torch.nn.Linear(10, 10)
-    >>> _ = apply_peft(model, "lora", rank=2, alpha=8.0)  # wraps model in-place
+    >>> model = apply_peft(model, "lora", rank=2, alpha=8.0)  # returns the wrapped layer
     >>> trainable, total = count_peft_parameters(model, "lora")
     >>> trainable > 0, total > 0
     (True, True)
@@ -125,7 +125,10 @@ def apply_peft(model: nn.Module, name: str, **kwargs: Any) -> nn.Module:
             docstring for accepted kwargs.
 
     Returns:
-        The same ``model`` (chainable).
+        The adapted module (chainable). Normally the same ``model`` modified
+        in-place; when ``model`` itself is a targeted layer the per-method
+        applier returns the new wrapper because a root module has no parent
+        to hold the replacement.
 
     Raises:
         ValueError: If ``name`` is not in :data:`PEFT_REGISTRY`, or if the
@@ -142,19 +145,19 @@ def apply_peft(model: nn.Module, name: str, **kwargs: Any) -> nn.Module:
     """
     method = _resolve(name)
 
-    def fingerprint() -> tuple[int, frozenset[int], frozenset[str]]:
+    def fingerprint(module: nn.Module) -> tuple[int, frozenset[int], frozenset[str]]:
         # A real application shows up in at least one of these: most methods ADD
         # parameters, BitFit adds none but FLIPS ``requires_grad`` on the biases,
         # and every method changes the module-type set when it wraps anything.
         return (
-            sum(p.numel() for p in model.parameters()),
-            frozenset(id(p) for p in model.parameters() if p.requires_grad),
-            frozenset(type(m).__name__ for m in model.modules()),
+            sum(p.numel() for p in module.parameters()),
+            frozenset(id(p) for p in module.parameters() if p.requires_grad),
+            frozenset(type(m).__name__ for m in module.modules()),
         )
 
-    before = fingerprint()
+    before = fingerprint(model)
     result = method.apply(model, **kwargs)
-    if fingerprint() != before:
+    if fingerprint(result) != before:
         return result
 
     # The method matched nothing. That is EXPECTED for a model that simply has

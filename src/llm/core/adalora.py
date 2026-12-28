@@ -278,6 +278,11 @@ class AdaLoRALinear(nn.Module):
         """
         if self._merged_scaling is not None:
             return
+        if getattr(self, "_original_scaling", None) is not None:
+            # A disabled adapter contributes nothing, so there is no active
+            # delta to fold. Treat merge as a no-op and keep the disable
+            # snapshot intact for a later enable.
+            return
         with torch.no_grad():
             self._merged_scaling = self.scaling
             delta_w = self._effective_increment()
@@ -459,7 +464,8 @@ def apply_adalora(
         orth_reg_weight: Default weight for orthogonality regularization.
 
     Returns:
-        The same model, modified in-place.
+        The same model, modified in-place, or the new ``AdaLoRALinear``
+        wrapper when ``model`` itself is the targeted layer.
     """
     if target_modules is None:
         target_modules = []
@@ -475,6 +481,7 @@ def apply_adalora(
         if isinstance(module, nn.Linear) and should_apply(name):
             replacements.append((name, module))
 
+    result: nn.Module = model
     for name, module in replacements:
         adalora_layer = AdaLoRALinear(
             module,
@@ -484,13 +491,18 @@ def apply_adalora(
             dropout=dropout,
             orth_reg_weight=orth_reg_weight,
         )
+        if not name:
+            # The root module has no parent to hold the replacement; return
+            # the wrapper instead of nesting it under an empty attribute name.
+            result = adalora_layer
+            continue
         parts = name.split(".")
         parent = model
         for part in parts[:-1]:
             parent = getattr(parent, part)
         setattr(parent, parts[-1], adalora_layer)
 
-    return model
+    return result
 
 
 def merge_adalora(model: nn.Module) -> nn.Module:
@@ -565,6 +577,8 @@ def enable_adalora(model: nn.Module) -> None:
     for module in model.modules():
         if not isinstance(module, AdaLoRALinear):
             continue
+        if module._merged_scaling is not None:
+            continue  # merged: enable must not reactivate the adapter path
         original = getattr(module, "_original_scaling", None)
         if original is None:
             continue

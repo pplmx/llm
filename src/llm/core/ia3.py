@@ -110,6 +110,11 @@ class IA3Linear(nn.Module):
         # and leaves the base permanently scaled.
         if self._merged_ia3_l is not None:
             return
+        if getattr(self, "_original_ia3_l", None) is not None:
+            # A disabled adapter is the identity, so there is no active
+            # scale to fold. Treat merge as a no-op and keep the disable
+            # snapshot intact for a later enable.
+            return
         with torch.no_grad():
             # Save the original scale so ``unmerge_weights`` can
             # restore it after dividing the base weight back out.
@@ -174,7 +179,8 @@ def apply_ia3(
             to wrap only attention projections.
 
     Returns:
-        The model with IA³ applied (modified in-place).
+        The model with IA³ applied (modified in-place), or the new
+        ``IA3Linear`` wrapper when ``model`` itself is the targeted layer.
     """
     if target_modules is None:
         target_modules = []
@@ -190,15 +196,21 @@ def apply_ia3(
         if isinstance(module, nn.Linear) and should_apply(name):
             replacements.append((name, module))
 
+    result: nn.Module = model
     for name, module in replacements:
         ia3_layer = IA3Linear(module, init_scale=init_scale)
+        if not name:
+            # The root module has no parent to hold the replacement; return
+            # the wrapper instead of nesting it under an empty attribute name.
+            result = ia3_layer
+            continue
         parts = name.split(".")
         parent = model
         for part in parts[:-1]:
             parent = getattr(parent, part)
         setattr(parent, parts[-1], ia3_layer)
 
-    return model
+    return result
 
 
 def merge_ia3(model: nn.Module) -> nn.Module:
@@ -274,8 +286,12 @@ def enable_ia3(model: nn.Module) -> None:
     ``ia3_l`` snapshot. No-op if ``disable_ia3`` was never called.
     """
     for module in model.modules():
+        if not isinstance(module, IA3Linear):
+            continue
+        if module._merged_ia3_l is not None:
+            continue  # merged: enable must not reactivate the adapter path
         orig = getattr(module, "_original_ia3_l", None)
-        if isinstance(module, IA3Linear) and orig is not None:
+        if orig is not None:
             with torch.no_grad():
                 module.ia3_l.copy_(orig)
             del module._original_ia3_l

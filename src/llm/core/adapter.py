@@ -168,7 +168,8 @@ def apply_adapter(
             projections.
 
     Returns:
-        The model with adapters applied (modified in-place).
+        The model with adapters applied (modified in-place), or the new
+        ``AdapterLinear`` wrapper when ``model`` itself is the targeted layer.
     """
     if target_modules is None:
         target_modules = []
@@ -184,15 +185,21 @@ def apply_adapter(
         if isinstance(module, nn.Linear) and should_apply(name):
             replacements.append((name, module))
 
+    result: nn.Module = model
     for name, module in replacements:
         adapter = AdapterLinear(module, bottleneck_dim=bottleneck_dim)
+        if not name:
+            # The root module has no parent to hold the replacement; return
+            # the wrapper instead of nesting it under an empty attribute name.
+            result = adapter
+            continue
         parts = name.split(".")
         parent = model
         for part in parts[:-1]:
             parent = getattr(parent, part)
         setattr(parent, parts[-1], adapter)
 
-    return model
+    return result
 
 
 def merge_adapter(model: nn.Module) -> nn.Module:

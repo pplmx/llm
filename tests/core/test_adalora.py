@@ -431,6 +431,28 @@ class TestHelpers:
         enable_adalora(model)
         assert layer.scaling == original
 
+    def test_merge_while_disabled_is_a_noop_and_unmerge_restores_the_adapter(self):
+        """Merging a disabled AdaLoRA layer must not consume its snapshot."""
+        layer = AdaLoRALinear(nn.Linear(8, 8), init_rank=4, alpha=8.0)
+        with torch.no_grad():
+            layer.lora_lambda.fill_(0.5)
+        model = nn.Sequential(layer)
+        x = torch.randn(2, 8)
+        before = model(x).detach().clone()
+        weight_before = layer.base_layer.weight.detach().clone()
+        original_scaling = layer.scaling
+
+        disable_adalora(model)
+        merge_adalora(model)
+        assert layer._merged_scaling is None
+        assert torch.equal(layer.base_layer.weight, weight_before)
+        enable_adalora(model)
+        unmerge_adalora(model)
+
+        assert layer.scaling == original_scaling
+        assert torch.allclose(layer.base_layer.weight, weight_before)
+        assert torch.allclose(model(x), before, atol=1e-6)
+
 
 class TestInitValidation:
     """Bad constructor arguments should raise with clear errors."""

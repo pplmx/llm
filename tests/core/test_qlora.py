@@ -189,3 +189,37 @@ class TestQLoRAGradients:
         assert qlora.lora_A.grad is not None
         assert qlora.lora_B.grad is not None
         assert qlora.lora_A.grad.abs().sum() > 0
+
+
+class TestQLoRADtypeFollowsModuleConversion:
+    """``.to(dtype)`` / ``.half()`` / ``.bfloat16()`` must keep the NF4 base and
+    LoRA path in the same dtype instead of crashing with a matmul dtype error."""
+
+    def test_forward_works_after_converting_a_qlora_model(self):
+        m = nn.Sequential(nn.Linear(8, 8))
+        apply_qlora(m, rank=4)
+        converted = m.to(torch.float16)
+        layer = converted[0]
+        assert isinstance(layer, QLoRALinear)
+        assert layer.compute_dtype == torch.float16
+        assert layer.lora_A.dtype == torch.float16
+        assert layer.weight_scales.dtype == torch.float16
+        assert layer.bias.dtype == torch.float16
+        x = torch.randn(2, 8, dtype=torch.float16)
+        out = converted(x)
+        assert out.dtype == torch.float16
+        assert torch.isfinite(out).all()
+
+    def test_bfloat16_model_conversion_keeps_lora_in_bfloat16(self):
+        m = nn.Sequential(nn.Linear(8, 8))
+        apply_qlora(m, rank=4)
+        converted = m.bfloat16()
+        layer = converted[0]
+        assert isinstance(layer, QLoRALinear)
+        assert layer.lora_A.dtype == torch.bfloat16
+        assert layer.lora_B.dtype == torch.bfloat16
+        assert layer.compute_dtype == torch.bfloat16
+        assert layer.weight_scales.dtype == torch.bfloat16
+        out = converted(torch.randn(2, 8, dtype=torch.bfloat16))
+        assert out.dtype == torch.bfloat16
+        assert torch.isfinite(out).all()

@@ -402,6 +402,29 @@ class TestDisableEnableInteractions:
         unmerge_lora(model)
         assert layer.scaling == original, "the adapter was lost across merge -> disable -> enable -> unmerge"
 
+    def test_merge_while_disabled_is_a_noop_and_unmerge_restores_the_adapter(self):
+        """A disabled adapter has no active delta, so merge must not overwrite its
+        ``_original_scaling`` snapshot with 0. The old code left ``_original_scaling``
+        as None after enable, then unmerge restored scaling from the zeroed
+        snapshot and the adapter silently vanished from the output.
+        """
+        model = nn.Sequential(self._layer())
+        layer = model[0]
+        x = torch.randn(2, 16)
+        before = model(x).detach().clone()
+        weight_before = layer.base_layer.weight.detach().clone()
+
+        disable_lora(model)
+        merge_lora(model)
+        assert layer._merged_scaling is None
+        assert torch.equal(layer.base_layer.weight, weight_before)
+        enable_lora(model)
+        unmerge_lora(model)
+
+        assert layer.scaling == layer.alpha / layer.rank
+        assert torch.allclose(layer.base_layer.weight, weight_before)
+        assert torch.allclose(model(x), before, atol=1e-6)
+
 
 class TestLoRAGradientRouting:
     """Which parameters a backward reaches, and with what magnitude.
@@ -558,3 +581,28 @@ class TestTargetModulesAreASubstringFilter:
 
         wrapped = [module for module in model.modules() if isinstance(module, LoRALinear)]
         assert len(wrapped) == 2
+
+    def test_applying_to_a_bare_linear_returns_the_wrapper(self):
+        """A root ``nn.Linear`` has no parent attribute to replace.
+
+        The old applier fell through to ``setattr(model, "", wrapper)``, which
+        registered the wrapper as an empty-named child of the Linear itself:
+        ``repr(model)`` and ``state_dict()`` recursed forever, and forward still
+        bypassed the adapter. The applier must return the standalone wrapper.
+        """
+        base = nn.Linear(8, 4)
+        wrapped = apply_lora(base, rank=2, alpha=4.0)
+
+        assert isinstance(wrapped, LoRALinear)
+        assert wrapped is not base
+        assert wrapped.base_layer is base
+        assert list(wrapped.named_children()) == [
+            ("base_layer", base),
+            ("lora_dropout", wrapped.lora_dropout),
+        ]
+        assert "base_layer.weight" in wrapped.state_dict()
+        assert "lora_A" in wrapped.state_dict()
+        x = torch.randn(2, 8)
+        with torch.no_grad():
+            wrapped.lora_B.normal_(0, 0.1)
+        assert not torch.allclose(wrapped(x), base(x))

@@ -240,7 +240,9 @@ def apply_prefix_tuning(
             patterns are wrapped.
 
     Returns:
-        The same model, modified in-place.
+        The same model, modified in-place, or the new
+        ``PrefixTuningAttention`` wrapper when ``model`` itself is a targeted
+        attention layer.
     """
     if target_modules is None:
         target_modules = []
@@ -267,19 +269,25 @@ def apply_prefix_tuning(
         ):
             replacements.append((name, module))
 
+    result: nn.Module = model
     for name, module in replacements:
         wrapper = PrefixTuningAttention(
             base_attn=module,
             prefix_len=prefix_len,
             reparam_hidden=reparam_hidden,
         )
+        if not name:
+            # The root module has no parent to hold the replacement; return
+            # the wrapper instead of nesting it under an empty attribute name.
+            result = wrapper
+            continue
         parts = name.split(".")
         parent = model
         for part in parts[:-1]:
             parent = getattr(parent, part)
         setattr(parent, parts[-1], wrapper)
 
-    return model
+    return result
 
 
 def get_prefix_parameters(model: nn.Module) -> Iterator[torch.Tensor]:

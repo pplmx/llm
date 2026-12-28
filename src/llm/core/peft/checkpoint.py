@@ -154,8 +154,11 @@ def load_peft(
             kwargs.
 
     Returns:
-        The same ``model`` with the adapter parameters loaded
-        byte-identically (chainable).
+        The adapted ``model`` with the adapter parameters loaded
+        byte-identically (chainable). Normally the same object modified
+        in-place; when ``model`` itself is the targeted layer and the method
+        had to be auto-applied, this is the new wrapper returned by the
+        per-method applier.
 
     Raises:
         FileNotFoundError: If ``path`` doesn't exist.
@@ -214,7 +217,7 @@ def load_peft(
     is_applied_fn = method.is_applied
     if is_applied_fn is None or not is_applied_fn(model):
         peft_kwargs = {**payload.get("peft_kwargs", {}), **override_kwargs}
-        method.apply(model, **peft_kwargs)
+        model = method.apply(model, **peft_kwargs)
 
     # Now the model has fresh adapter parameters. Copy the saved
     # tensors into them, matched by position.

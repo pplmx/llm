@@ -106,6 +106,11 @@ class LoRALinear(nn.Module):
         """
         if self._merged_scaling is not None:
             return
+        if getattr(self, "_original_scaling", None) is not None:
+            # A disabled adapter contributes nothing, so there is no active
+            # delta to fold. Treat merge as a no-op and keep the disable
+            # snapshot intact for a later enable.
+            return
         with torch.no_grad():
             self._merged_scaling = self.scaling
             delta_w = (self.lora_A @ self.lora_B) * self.scaling
@@ -155,7 +160,8 @@ def apply_lora(
                         If None, targets all nn.Linear layers.
 
     Returns:
-        The model with LoRA applied (modified in-place)
+        The model with LoRA applied (modified in-place), or the new
+        ``LoRALinear`` wrapper when ``model`` itself is the targeted layer.
     """
     if target_modules is None:
         target_modules = []
@@ -173,8 +179,14 @@ def apply_lora(
             replacements.append((name, module))
 
     # Apply replacements
+    result: nn.Module = model
     for name, module in replacements:
         lora_layer = LoRALinear(module, rank=rank, alpha=alpha, dropout=dropout)
+        if not name:
+            # The root module has no parent to hold the replacement; return
+            # the wrapper instead of nesting it under an empty attribute name.
+            result = lora_layer
+            continue
 
         # Navigate to parent and replace
         parts = name.split(".")
@@ -183,7 +195,7 @@ def apply_lora(
             parent = getattr(parent, part)
         setattr(parent, parts[-1], lora_layer)
 
-    return model
+    return result
 
 
 def merge_lora(model: nn.Module) -> nn.Module:
@@ -279,6 +291,8 @@ def enable_lora(model: nn.Module) -> None:
     for module in model.modules():
         if not isinstance(module, LoRALinear):
             continue
+        if module._merged_scaling is not None:
+            continue  # merged: enable must not reactivate the adapter path
         orig = getattr(module, "_original_scaling", None)
         if orig is None:
             continue

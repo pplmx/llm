@@ -58,3 +58,23 @@ def test_merged_wrapper_disable_is_a_noop_and_unmerge_restores_the_scale() -> No
 
     assert torch.equal(layer.ia3_l, original)
     assert torch.allclose(layer.base_layer.weight, before_weight, atol=1e-6)
+
+
+def test_merge_while_disabled_is_a_noop_and_unmerge_restores_the_scale() -> None:
+    """Merging a disabled IA³ layer must not fold ones or drop its snapshot."""
+    layer = _layer()
+    x = torch.tensor([[1.0, -2.0, 3.0]])
+    before = layer(x).detach().clone()
+    before_weight = layer.base_layer.weight.detach().clone()
+    original = layer.ia3_l.detach().clone()
+
+    disable_ia3(layer)
+    layer.merge_weights()
+    assert layer._merged_ia3_l is None
+    assert torch.equal(layer.base_layer.weight, before_weight)
+    enable_ia3(layer)
+    layer.unmerge_weights()
+
+    assert torch.equal(layer.ia3_l, original)
+    assert torch.allclose(layer.base_layer.weight, before_weight)
+    assert torch.allclose(layer(x), before, atol=1e-6)

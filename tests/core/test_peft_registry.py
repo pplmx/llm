@@ -262,6 +262,42 @@ def test_apply_peft_returns_model(model: _TinyMLP) -> None:
     assert out is model
 
 
+@pytest.mark.parametrize(
+    ("method", "kwargs"),
+    [
+        ("lora", {"rank": 2, "alpha": 4.0}),
+        ("qlora", {"rank": 2}),
+        ("ia3", {}),
+        ("adapter", {"bottleneck_dim": 2}),
+        ("adalora", {"init_rank": 2}),
+    ],
+)
+def test_apply_peft_on_a_bare_linear_returns_a_standalone_wrapper(method: str, kwargs: dict) -> None:
+    """A root ``nn.Linear`` is not yet adapted; the returned wrapper must be usable."""
+    base = nn.Linear(8, 8)
+    adapted = apply_peft(base, method, **kwargs)
+
+    assert adapted is not base
+    assert isinstance(adapted, nn.Module)
+    assert not any(name == "" for name, _ in base.named_children())
+    keys = adapted.state_dict()
+    assert ("lora_A" in keys) if method in {"lora", "qlora"} else ("base_layer.weight" in keys)
+    assert adapted(torch.randn(2, 8)).shape == (2, 8)
+
+
+def test_apply_peft_on_a_bare_prefix_capable_attention_returns_a_standalone_wrapper() -> None:
+    from llm.core.attn.mha import MultiHeadAttention
+    from llm.core.prefix_tuning import PrefixTuningAttention
+
+    base = MultiHeadAttention(hidden_size=16, num_heads=2)
+    adapted = apply_peft(base, "prefix_tuning", prefix_len=3, reparam_hidden=8)
+
+    assert isinstance(adapted, PrefixTuningAttention)
+    assert adapted is not base
+    assert not any(name == "" for name, _ in base.named_children())
+    assert adapted(torch.randn(2, 5, 16)).shape == (2, 5, 16)
+
+
 # ---------------------------------------------------------------------------
 # apply_* function identity — registry stores the real callable
 # ---------------------------------------------------------------------------

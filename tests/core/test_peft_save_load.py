@@ -36,7 +36,7 @@ import torch.nn as nn
 from llm.core.adapter import AdapterLinear
 from llm.core.bitfit import apply_bitfit, is_bitfit_applied
 from llm.core.ia3 import IA3Linear
-from llm.core.lora import LoRALinear
+from llm.core.lora import LoRALinear, apply_lora
 
 # ---------------------------------------------------------------------------
 # Test fixtures
@@ -878,3 +878,23 @@ class TestReloadedModelReproducesTheForward:
         assert torch.allclose(actual, expected, atol=1e-6), (
             f"reloaded IA3 model forward differs, max|delta|={(expected - actual).abs().max().item():.3e}"
         )
+
+
+def test_load_peft_auto_applies_to_a_bare_linear_and_returns_the_wrapper(tmp_path: Path) -> None:
+    """Auto-applying LoRA to a root ``nn.Linear`` must return the new wrapper."""
+    from llm.core.peft import load_peft, save_peft
+
+    source = nn.Linear(8, 16)
+    lora_layer = apply_lora(source, rank=2, alpha=4.0)
+    assert isinstance(lora_layer, LoRALinear)
+    with torch.no_grad():
+        lora_layer.lora_B.normal_(0, 0.1)
+    path = tmp_path / "bare_root_lora.bin"
+    save_peft(lora_layer, path, "lora", rank=2, alpha=4.0)
+
+    fresh = nn.Linear(8, 16)
+    loaded = load_peft(fresh, path, "lora")
+
+    assert isinstance(loaded, LoRALinear)
+    assert loaded is not fresh
+    assert torch.equal(loaded.lora_B, lora_layer.lora_B)
