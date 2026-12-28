@@ -227,6 +227,12 @@ MANUAL_PROPERTY_COVERAGE: dict[str, str] = {
     "C-f75ad62e": "tests/property/test_moe_paged_quant_round14.py::test_add_prefix_snapshots_the_callers_block_table",
     "C-de58f023": "tests/property/test_moe_paged_quant_round14.py::test_group_quantize_dequant_quantizes_every_column_of_a_ragged_row",
     "C-c14a56c0": "tests/property/test_moe_paged_quant_round14.py::test_resolving_the_early_stopping_mode_twice_is_idempotent",
+    # Round 15
+    "C-06d78951": "tests/property/test_core_quant_eval_round15.py::test_prefix_tuning_expand_maps_every_position_head_dim",
+    "C-02b00617": "tests/property/test_core_quant_eval_round15.py::test_per_channel_quantization_rejects_a_scalar_scale",
+    "C-027b35e4": "tests/property/test_core_quant_eval_round15.py::test_smoothquant_alpha_error_accepts_a_low_precision_bias",
+    "C-0c8f93d8": "tests/property/test_core_quant_eval_round15.py::test_a_scalar_string_until_is_not_split_per_character",
+    "C-024fda0f": "tests/property/test_core_quant_eval_round15.py::test_training_weight_decay_must_be_finite_and_non_negative",
 }
 
 

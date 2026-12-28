@@ -1067,6 +1067,47 @@ CUSTOM_MUTATIONS: tuple[Mutation, ...] = (
             f"{PROPERTY_TESTS}/test_quant_hf_config_round13.py::test_the_published_dtype_falls_back_to_the_embedding_for_a_quantized_head",
         ),
     ),
+    # --- round 15: prefix-tuning layout, PTQ scale checks, SmoothQuant dtype,
+    # scalar until and weight_decay bounds ---
+    Mutation(
+        "prefix-tuning-kv-layout",
+        "src/llm/core/prefix_tuning.py",
+        "        pk = pk.reshape(self.prefix_len, self.num_kv_heads, self.head_dim).permute(1, 0, 2).unsqueeze(0)\n        pv = pv.reshape(self.prefix_len, self.num_kv_heads, self.head_dim).permute(1, 0, 2).unsqueeze(0)",
+        "        pk = pk.view(1, self.num_kv_heads, self.prefix_len, self.head_dim)\n        pv = pv.view(1, self.num_kv_heads, self.prefix_len, self.head_dim)",
+        (f"{PROPERTY_TESTS}/test_core_quant_eval_round15.py::test_prefix_tuning_expand_maps_every_position_head_dim",),
+    ),
+    Mutation(
+        "per-channel-scalar-scale",
+        "src/llm/quantization/ptq.py",
+        '            elif isinstance(scale, (int, float)):\n                # A caller-supplied scalar scale has no per-channel meaning —\n                # as a 0-dim tensor it broadcasts to every row, silently making\n                # the dequantization PER-TENSOR while the layer still declares\n                # per-channel (every row shares one scale, inflating the\n                # quantization-error profile for no structural benefit). Fail\n                # fast instead of silently mis-scaling.\n                raise ValueError(\n                    "per_channel=True requires a per-row scale tensor (or None to compute "\n                    f"it), got a scalar {scale!r}. Pass a scale with one value per output "\n                    "channel, or set config.per_channel=False."\n                )\n',
+        "",
+        (f"{PROPERTY_TESTS}/test_core_quant_eval_round15.py::test_per_channel_quantization_rejects_a_scalar_scale",),
+    ),
+    Mutation(
+        "smoothquant-bias-fp32",
+        "src/llm/quantization/smooth.py",
+        "    bias_fp32 = bias.to(dtype=torch.float32) if bias is not None else None",
+        "    bias_fp32 = bias",
+        (
+            f"{PROPERTY_TESTS}/test_core_quant_eval_round15.py::test_smoothquant_alpha_error_accepts_a_low_precision_bias",
+        ),
+    ),
+    Mutation(
+        "scalar-string-until",
+        "src/llm/evaluation/harness/lm_eval_lm.py",
+        "            if isinstance(until, str):\n                until = [until]\n            elif until is None:\n                until = []\n            stops = list(until)",
+        "            stops = list(until) if until is not None else []",
+        (f"{PROPERTY_TESTS}/test_core_quant_eval_round15.py::test_a_scalar_string_until_is_not_split_per_character",),
+    ),
+    Mutation(
+        "weight-decay-finite",
+        "src/llm/training/core/config.py",
+        "    weight_decay: float = Field(\n        0.01,\n        ge=0,\n        allow_inf_nan=False,",
+        "    weight_decay: float = Field(\n        0.01,",
+        (
+            f"{PROPERTY_TESTS}/test_core_quant_eval_round15.py::test_training_weight_decay_must_be_finite_and_non_negative",
+        ),
+    ),
     # --- round 14: MoE routing, prefix cache, AWQ grouping and early stopping ---
     Mutation(
         "routing-fractions-width-guard",
