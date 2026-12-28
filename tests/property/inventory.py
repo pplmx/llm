@@ -257,6 +257,12 @@ MANUAL_PROPERTY_COVERAGE: dict[str, str] = {
     "C-6575a180": "tests/property/test_config_quant_data_round19.py::test_kv_cache_error_lists_every_capable_impl",
     "C-9484e540": "tests/property/test_config_quant_data_round19.py::test_data_source_accepts_a_registered_plugin_name",
     "C-0d37634f": "tests/property/test_config_quant_data_round19.py::test_empty_corpus_warns_and_yields_no_sequences",
+    # Round 20
+    "C-6148a90f": "tests/property/test_config_data_eval_round20.py::test_config_from_yaml_missing_path_raises",
+    "C-6b55d906": "tests/property/test_config_data_eval_round20.py::test_text_dataset_pads_labels_with_minus_100",
+    "C-2a2fffb9": "tests/property/test_config_data_eval_round20.py::test_undecodable_fallback_keeps_newline_tokens",
+    "C-9caa7a4d": "tests/property/test_config_data_eval_round20.py::test_perplexity_empty_list_returns_inf_and_non_tensor_raises",
+    "C-1631170e": "tests/property/test_config_data_eval_round20.py::test_local_source_warns_only_when_no_non_blank_lines",
 }
 
 

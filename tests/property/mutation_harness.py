@@ -1067,6 +1067,53 @@ CUSTOM_MUTATIONS: tuple[Mutation, ...] = (
             f"{PROPERTY_TESTS}/test_quant_hf_config_round13.py::test_the_published_dtype_falls_back_to_the_embedding_for_a_quantized_head",
         ),
     ),
+    # --- round 20: missing config path, TextDataset padding labels, newline
+    # fallback, perplexity empty split and empty-source warning ---
+    Mutation(
+        "config-from-yaml-missing-raises",
+        "src/llm/training/core/config.py",
+        """        path = Path(path)
+        if not path.exists():
+            raise FileNotFoundError(
+                f"config file not found: {path!s}. Check the --config-path value "
+                "(`uv run llm train --help`) — a missing path cannot silently "
+                "fall back to defaults."
+            )""",
+        """        path = Path(path)
+        if not path.exists():
+            return cls()""",
+        (f"{PROPERTY_TESTS}/test_config_data_eval_round20.py::test_config_from_yaml_missing_path_raises",),
+    ),
+    Mutation(
+        "text-dataset-padding-label-mask",
+        "src/llm/data/datasets/text.py",
+        "        if num_padding_tokens > 0:\n            labels_tensor[len(token_ids) :] = -100",
+        "        if False:\n            labels_tensor[len(token_ids) :] = -100",
+        (f"{PROPERTY_TESTS}/test_config_data_eval_round20.py::test_text_dataset_pads_labels_with_minus_100",),
+    ),
+    Mutation(
+        "text-dataset-fallback-newlines",
+        "src/llm/data/datasets/text.py",
+        '            try:\n                newline_ids = self.tokenizer.encode("\\n")\n            except _UNDECODABLE_ERRORS:\n                newline_ids = []',
+        "            newline_ids = []",
+        (f"{PROPERTY_TESTS}/test_config_data_eval_round20.py::test_undecodable_fallback_keeps_newline_tokens",),
+    ),
+    Mutation(
+        "perplexity-empty-list-inf",
+        "src/llm/evaluation/metrics/perplexity.py",
+        '        if not isinstance(predictions, torch.Tensor):\n            if isinstance(predictions, list) and not predictions:\n                # Empty eval split: ``LMTask.predict`` returns a zero-size\n                # tensor, but a task whose ``predict`` returns raw rows (or a\n                # caller passing ``[]``) reaches here with a plain list.\n                # Perplexity is undefined, so report the documented ``inf`` —\n                # the same answer the zero-size tensor path gives.\n                return {"perplexity": float("inf")}\n            raise TypeError(',
+        '        if not isinstance(predictions, torch.Tensor):\n            if False:\n                return {"perplexity": float("inf")}\n            raise TypeError(',
+        (
+            f"{PROPERTY_TESTS}/test_config_data_eval_round20.py::test_perplexity_empty_list_returns_inf_and_non_tensor_raises",
+        ),
+    ),
+    Mutation(
+        "empty-local-source-warns",
+        "src/llm/data/sources.py",
+        '            logger.warning(\n                "Text source %s yielded 0 non-blank lines: the dataset will produce no "\n                "rows and training/evaluation over it does nothing. Check the "\n                "data.dataset_path value and whether the corpus downloaded correctly.",\n                self.file_path,\n            )',
+        "            pass",
+        (f"{PROPERTY_TESTS}/test_config_data_eval_round20.py::test_local_source_warns_only_when_no_non_blank_lines",),
+    ),
     # --- round 19: SmoothQuant fp16 scale floor, PTQ empty-model refusal,
     # KV-cache capability message, data_source registry and empty-corpus warning ---
     Mutation(
