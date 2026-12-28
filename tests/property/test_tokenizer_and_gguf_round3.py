@@ -50,8 +50,9 @@ def test_an_empty_explicit_corpus_stays_empty() -> None:
 @settings(max_examples=80, deadline=None)
 @given(alignment=st.integers(min_value=-8, max_value=128))
 def test_writer_alignment_must_match_the_spec(alignment: int) -> None:
-    """A smaller alignment writes a file the reader cannot locate tensors in."""
-    if alignment < GGUF_DEFAULT_ALIGNMENT:
+    """Alignment must be >= 32 and a power of two (GGUF ``general.alignment``)."""
+    valid = alignment >= GGUF_DEFAULT_ALIGNMENT and (alignment & (alignment - 1)) == 0
+    if not valid:
         with pytest.raises(ValueError, match="alignment"):
             GGUFWriter("model.gguf", alignment=alignment)
     else:
