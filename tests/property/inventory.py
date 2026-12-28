@@ -299,6 +299,12 @@ MANUAL_PROPERTY_COVERAGE: dict[str, str] = {
     "C-994d6320": "tests/property/test_mla_paged_ppo_engine_round26.py::test_paged_attention_decode_row_is_not_causally_clamped",
     "C-e1b80bb4": "tests/property/test_mla_paged_ppo_engine_round26.py::test_gradscaler_skipped_step_does_not_advance_engine_step",
     "C-e885abaf": "tests/property/test_mla_paged_ppo_engine_round26.py::test_engine_max_steps_is_a_hard_cap",
+    # Round 27
+    "C-dd477212": "tests/property/test_sampling_mla_quant_round27.py::test_sampling_probs_rejects_nonpositive_top_k",
+    "C-fcb7fc25": "tests/property/test_sampling_mla_quant_round27.py::test_apply_repetition_penalty_rejects_nonpositive_even_with_empty_history",
+    "C-ea019442": "tests/property/test_sampling_mla_quant_round27.py::test_sampling_probs_rejects_nan_top_p",
+    "C-2da659df": "tests/property/test_sampling_mla_quant_round27.py::test_gptq_and_awq_reject_odd_4bit_weight_counts",
+    "C-74107e2b": "tests/property/test_sampling_mla_quant_round27.py::test_mla_latent_attention_ignores_is_causal_flag",
 }
 
 

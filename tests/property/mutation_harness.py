@@ -1067,6 +1067,59 @@ CUSTOM_MUTATIONS: tuple[Mutation, ...] = (
             f"{PROPERTY_TESTS}/test_quant_hf_config_round13.py::test_the_published_dtype_falls_back_to_the_embedding_for_a_quantized_head",
         ),
     ),
+    # --- round 27: sampling validation (top_k / top_p / repetition_penalty),
+    # GPTQ/AWQ odd 4-bit weight guards and MLA latent causal flag ---
+    Mutation(
+        "sampling-top-k-positive",
+        "src/llm/generation/sampling.py",
+        '    if top_k is not None and top_k < 1:\n        raise ValueError(f"top_k must be >= 1 when set, got {top_k!r}")',
+        '    if False:\n        raise ValueError(f"top_k must be >= 1 when set, got {top_k!r}")',
+        (f"{PROPERTY_TESTS}/test_sampling_mla_quant_round27.py::test_sampling_probs_rejects_nonpositive_top_k",),
+    ),
+    Mutation(
+        "sampling-repetition-guard-order",
+        "src/llm/generation/sampling.py",
+        '    if repetition_penalty <= 0:\n        raise ValueError(f"repetition_penalty must be > 0, got {repetition_penalty!r}")\n    if repetition_penalty == 1.0 or not token_ids:\n        return logits',
+        '    if repetition_penalty == 1.0 or not token_ids:\n        return logits\n    if repetition_penalty <= 0:\n        raise ValueError(f"repetition_penalty must be > 0, got {repetition_penalty!r}")',
+        (
+            f"{PROPERTY_TESTS}/test_sampling_mla_quant_round27.py::test_apply_repetition_penalty_rejects_nonpositive_even_with_empty_history",
+        ),
+    ),
+    Mutation(
+        "sampling-top-p-positive",
+        "src/llm/generation/sampling.py",
+        '    if top_p is not None and top_p <= 0:\n        raise ValueError(f"top_p must be > 0 when set (1.0 or None disables nucleus filtering), got {top_p!r}")',
+        '    if False:\n        raise ValueError(f"top_p must be > 0 when set (1.0 or None disables nucleus filtering), got {top_p!r}")',
+        (f"{PROPERTY_TESTS}/test_sampling_mla_quant_round27.py::test_sampling_probs_rejects_nonpositive_top_p",),
+    ),
+    Mutation(
+        "sampling-top-p-nan",
+        "src/llm/generation/sampling.py",
+        '    if top_p is not None and math.isnan(top_p):\n        # NaN is neither <= 0 nor inside (0, 1), so it passed the check below AND\n        # the `0.0 < top_p < 1.0` filter condition -- the nucleus filter was\n        # silently skipped and the draw came from the untruncated distribution.\n        # Measured: top_p=nan leaves all 100 of 100 tokens reachable, identical to\n        # top_p=1.0, so the caller believes nucleus sampling is on when it is not.\n        raise ValueError(f"top_p must be a number, got {top_p!r}")',
+        "",
+        (f"{PROPERTY_TESTS}/test_sampling_mla_quant_round27.py::test_sampling_probs_rejects_nan_top_p",),
+    ),
+    Mutation(
+        "gptq-awq-odd-4bit-guard",
+        "src/llm/quantization/gptq.py",
+        "        if self.config.bits == 4 and (self.out_features * self.in_features) % 2 != 0:",
+        "        if False:",
+        (f"{PROPERTY_TESTS}/test_sampling_mla_quant_round27.py::test_gptq_and_awq_reject_odd_4bit_weight_counts",),
+    ),
+    Mutation(
+        "awq-odd-4bit-guard",
+        "src/llm/quantization/awq.py",
+        "    if bits == 4 and (out_f * in_f) % 2 != 0:",
+        "    if False:",
+        (f"{PROPERTY_TESTS}/test_sampling_mla_quant_round27.py::test_gptq_and_awq_reject_odd_4bit_weight_counts",),
+    ),
+    Mutation(
+        "mla-latent-causal-ignored",
+        "src/llm/core/attn/mla.py",
+        "            dropout_p=self.dropout_p if self.training else 0.0,\n            is_causal=False,\n            scale=self.scale,",
+        "            dropout_p=self.dropout_p if self.training else 0.0,\n            is_causal=is_causal,\n            scale=self.scale,",
+        (f"{PROPERTY_TESTS}/test_sampling_mla_quant_round27.py::test_mla_latent_attention_ignores_is_causal_flag",),
+    ),
     # --- round 26: PPO prompt_len, MLA half precision, paged causal overlay,
     # GradScaler skipped steps and max_steps hard cap ---
     Mutation(
