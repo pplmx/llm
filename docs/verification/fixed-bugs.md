@@ -31,10 +31,10 @@ uv run python tests/property/mutation_harness.py    # mutation matrix
 | Source                             | Raw       | Kept as records | Excluded    |
 | ---------------------------------- | --------- | --------------- | ----------- |
 | `scripts/verify_guards.py` guards  | 51        | 51              | 0           |
-| Git subjects starting with `fix`   | 566       | 505 code fixes  | 61 non-code |
+| Git subjects starting with `fix`   | 572       | 511 code fixes  | 61 non-code |
 | `CHANGELOG.md` `### Fixed` bullets | 32 unique | 28 code entries | 4 non-code  |
 
-**Total records: 536** (51 guard records `G-*`, 474 commit records `C-*`, 11 changelog-only
+**Total records: 542** (51 guard records `G-*`, 480 commit records `C-*`, 11 changelog-only
 records `CH-*`). Of these, **170 are `property-testable`**: all 51 guard-verified defects plus
 119 records converted from `example-guard`/`unclassified` over rounds 2-14.
 
@@ -93,11 +93,11 @@ housekeeping rather than a runtime defect).
 | Status              | Records | Meaning                                                       |
 | ------------------- | ------- | ------------------------------------------------------------- |
 | `property-testable` | 170     | Covered by a hypothesis property or a guard's regression test |
-| `example-guard`     | 336     | An example/behavioural regression test exists; not converted  |
+| `example-guard`     | 342     | An example/behavioural regression test exists; not converted  |
 | `unclassified`      | 30      | No test located for the record                                |
 | `non-code`          | 0       | Excluded — see section 2; never emitted as a record           |
 
-`example-guard` is now 336 commit records whose commit shipped a regression test in the
+`example-guard` is now 342 commit records whose commit shipped a regression test in the
 same change; every guard record is mapped. `unclassified` is 19 `src/`-touching fix
 commits with no test in the tree plus the 11 unlinked changelog-only records.
 
@@ -656,10 +656,10 @@ Round 15 added `batch-stop-decodes-whole-characters`: the `batch_generate` stop 
   `fix` commits). 7 guards are unlinked; their records use a curated or guard-derived
   root-cause sentence and say so in `reason`.
 - Commit records are one per fix commit and 11 released-version changelog entries stay
-  unlinked, so the 536 total is an upper bound on distinct defects.
+  unlinked, so the 542 total is an upper bound on distinct defects.
 - Rounds 2-14 selected cheap, CPU-only, pure-function/state-machine defects. The 119
   converted records are those where the fix commit's diff gives a small, portable mutation;
-  the remaining 336 example-guard records are fix commits whose trigger needs HTTP, IO,
+  the remaining 342 example-guard records are fix commits whose trigger needs HTTP, IO,
   distributed collectives or a real model forward. Every guard record is mapped to a test
   (property test or the guard's own regression test) and covered by the mutation matrix.
 - Root cause/impact for commit records are extracted from the commit body's first two
@@ -698,6 +698,6 @@ uv run python tests/property/inventory.py --stats
 uv run python tests/property/mutation_harness.py
 
 # raw source counts
-git log --format='%s' | awk 'tolower($0) ~ /^fix/' | wc -l                 # 566 fix commits
+git log --format='%s' | awk 'tolower($0) ~ /^fix/' | wc -l                 # 572 fix commits
 grep -c 'Guard(' scripts/verify_guards.py                                  # 51 guards
 ```
