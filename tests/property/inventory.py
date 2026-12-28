@@ -353,6 +353,12 @@ MANUAL_PROPERTY_COVERAGE: dict[str, str] = {
     "C-13887243": "tests/property/test_training_loss_engine_round35.py::test_engine_empty_validation_skips_with_end_callback",
     "C-33fdff5e": "tests/property/test_training_loss_engine_round35.py::test_epoch_lr_matches_lr_training_used",
     "C-a72c2ff1": "tests/property/test_training_loss_engine_round35.py::test_ppo_custom_loop_honors_max_steps",
+    # Round 36
+    "C-9c3b0195": "tests/property/test_speculative_generation_round36.py::test_speculative_rejection_correction_matches_residual",
+    "C-a4e8989b": "tests/property/test_speculative_generation_round36.py::test_speculative_eos_text_excluded_from_output",
+    "C-f125ba16": "tests/property/test_speculative_generation_round36.py::test_speculative_draft_budget_stays_within_context",
+    "C-21a3cd81": "tests/property/test_speculative_generation_round36.py::test_speculative_rejects_empty_prompt_with_value_error",
+    "C-430a8b72": "tests/property/test_speculative_generation_round36.py::test_sampling_probs_top_k_is_per_row",
 }
 
 

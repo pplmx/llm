@@ -1067,6 +1067,49 @@ CUSTOM_MUTATIONS: tuple[Mutation, ...] = (
             f"{PROPERTY_TESTS}/test_quant_hf_config_round13.py::test_the_published_dtype_falls_back_to_the_embedding_for_a_quantized_head",
         ),
     ),
+    # --- round 36: speculative residual, EOS halt, draft budget, empty prompt
+    # and per-row sampling top-k ---
+    Mutation(
+        "speculative-rejection-residual",
+        "src/llm/generation/speculative.py",
+        "            residual = (target_probs[reject_pos] - draft_probs[reject_pos]).clamp(min=0.0)\n            if residual.sum() <= 0:",
+        "            residual = torch.softmax(\n                target_penalized[reject_pos] - draft_penalized[reject_pos], dim=-1\n            )\n            if residual.sum() <= 0:",
+        (
+            f"{PROPERTY_TESTS}/test_speculative_generation_round36.py::test_speculative_rejection_correction_matches_residual",
+        ),
+    ),
+    Mutation(
+        "speculative-eos-before-decode",
+        "src/llm/generation/speculative.py",
+        "            tok = draft_tokens[i]\n            if eos_ids and tok in eos_ids:\n                for chunk in _flush_held(buffer):\n                    yield chunk\n                return",
+        "            tok = draft_tokens[i]\n            if False:\n                for chunk in _flush_held(buffer):\n                    yield chunk\n                return",
+        (f"{PROPERTY_TESTS}/test_speculative_generation_round36.py::test_speculative_eos_text_excluded_from_output",),
+    ),
+    Mutation(
+        "speculative-draft-budget-cap",
+        "src/llm/generation/speculative.py",
+        "        for _ in range(min(gamma, remaining)):",
+        "        for _ in range(gamma):",
+        (
+            f"{PROPERTY_TESTS}/test_speculative_generation_round36.py::test_speculative_draft_budget_stays_within_context",
+        ),
+    ),
+    Mutation(
+        "speculative-empty-prompt-guard",
+        "src/llm/generation/speculative.py",
+        '    prompt_ids = tokenizer.encode(prompt)\n    if not prompt_ids:\n        # Mirror the eager backend\'s empty-prompt fix:\n        # an empty prompt decodes to zero tokens, and the very first scoring\n        # slice ``target_logits[0, context_len - 1 : ...]`` with ``[-1:]`` on\n        # a 0-length row raises an opaque IndexError. Reject it explicitly.\n        raise ValueError("prompt must decode to at least one token (got an empty token sequence)")',
+        "    prompt_ids = tokenizer.encode(prompt)",
+        (
+            f"{PROPERTY_TESTS}/test_speculative_generation_round36.py::test_speculative_rejects_empty_prompt_with_value_error",
+        ),
+    ),
+    Mutation(
+        "sampling-top-k-per-row",
+        "src/llm/generation/sampling.py",
+        "        values, _ = torch.topk(next_logits, min(top_k, vocab_size), dim=-1)\n        # `next_logits` is a fresh ``logits / temperature`` tensor (never a\n        # view of the caller's input), so masking it in place is safe — the\n        # clone here was redundant and cost a full-vocab allocation per call.\n        # ``values[..., -1:]`` is the per-row top-k threshold: ``[:, -1]``\n        # would pick only the LAST row's threshold and blow the broadcast.\n        next_logits[next_logits < values[..., -1:]] = -torch.inf",
+        "        values, _ = torch.topk(next_logits, min(top_k, vocab_size), dim=-1)\n        next_logits[next_logits < values[:, -1]] = -torch.inf",
+        (f"{PROPERTY_TESTS}/test_speculative_generation_round36.py::test_sampling_probs_top_k_is_per_row",),
+    ),
     # --- round 35: LM next-token shift, non-finite loss guards, empty
     # validation, epoch LR and PPO custom-loop max_steps ---
     Mutation(
