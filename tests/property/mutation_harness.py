@@ -1067,6 +1067,45 @@ CUSTOM_MUTATIONS: tuple[Mutation, ...] = (
             f"{PROPERTY_TESTS}/test_quant_hf_config_round13.py::test_the_published_dtype_falls_back_to_the_embedding_for_a_quantized_head",
         ),
     ),
+    # --- round 34: checkpoint retention, RoPE tensor start_pos, lm_eval
+    # stop stripping and LMTask global padding ---
+    Mutation(
+        "checkpoint-retention-disk-scan",
+        "src/llm/checkpoint/manager.py",
+        "        keep = self.config.keep_last_n\n        by_epoch = _discover_epoch_snapshots(Path(self.config.checkpoint_dir))",
+        "        keep = self.config.keep_last_n\n        by_epoch = {i + 1: Path(self.config.checkpoint_dir) for i in range(len(self.checkpoints_saved))}",
+        (f"{PROPERTY_TESTS}/test_checkpoint_rope_eval_round34.py::test_checkpoint_keep_last_n_prunes_across_resume",),
+    ),
+    Mutation(
+        "mha-rope-tensor-start-pos",
+        "src/llm/core/attn/mha.py",
+        "        if start_pos is None:\n            return None\n        if isinstance(start_pos, Tensor):",
+        "        if start_pos is None:\n            return None\n        if start_pos == 0:\n            return None\n        if isinstance(start_pos, Tensor):",
+        (f"{PROPERTY_TESTS}/test_checkpoint_rope_eval_round34.py::test_mha_rope_positions_accepts_tensor_start_pos",),
+    ),
+    Mutation(
+        "lm-eval-token-id-stop-suffix",
+        "src/llm/evaluation/harness/lm_eval_lm.py",
+        "                return generated[: -len(stop_ids)]",
+        "                return generated",
+        (f"{PROPERTY_TESTS}/test_checkpoint_rope_eval_round34.py::test_lm_eval_strips_token_id_stop_suffix",),
+    ),
+    Mutation(
+        "lm-eval-string-stop-strip",
+        "src/llm/evaluation/harness/lm_eval_lm.py",
+        "            results.append(self._strip_stop_strings(self.tokenizer.decode(generated), stops))",
+        "            results.append(self.tokenizer.decode(generated))",
+        (
+            f"{PROPERTY_TESTS}/test_checkpoint_rope_eval_round34.py::test_lm_eval_strips_string_stop_and_eos_automatically",
+        ),
+    ),
+    Mutation(
+        "lm-task-global-max-padding",
+        "src/llm/evaluation/eval_tasks/lm_task.py",
+        "            lengths = [len(x) for x in batch]\n            max_len = global_max_len",
+        "            lengths = [len(x) for x in batch]\n            max_len = max(lengths)",
+        (f"{PROPERTY_TESTS}/test_checkpoint_rope_eval_round34.py::test_lm_task_predict_pads_to_global_max_length",),
+    ),
     # --- round 33: PPO raw returns, EOS stop, context budget, raw log probs
     # and target_kl early stopping ---
     Mutation(

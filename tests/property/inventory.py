@@ -341,6 +341,12 @@ MANUAL_PROPERTY_COVERAGE: dict[str, str] = {
     "C-7f1942c3": "tests/property/test_rlhf_ppo_round33.py::test_ppo_rollout_budget_capped_to_model_context",
     "C-c5c1d424": "tests/property/test_rlhf_ppo_round33.py::test_ppo_old_log_probs_are_raw_policy_log_probs",
     "C-f5b102bc": "tests/property/test_rlhf_ppo_round33.py::test_ppo_target_kl_breach_stops_all_epochs",
+    # Round 34
+    "C-66151324": "tests/property/test_checkpoint_rope_eval_round34.py::test_checkpoint_keep_last_n_prunes_across_resume",
+    "C-f39a4066": "tests/property/test_checkpoint_rope_eval_round34.py::test_mha_rope_positions_accepts_tensor_start_pos",
+    "C-e95f4fdf": "tests/property/test_checkpoint_rope_eval_round34.py::test_lm_eval_strips_token_id_stop_suffix",
+    "C-f5c0a49a": "tests/property/test_checkpoint_rope_eval_round34.py::test_lm_eval_strips_string_stop_and_eos_automatically",
+    "C-7af33d72": "tests/property/test_checkpoint_rope_eval_round34.py::test_lm_task_predict_pads_to_global_max_length",
 }
 
 
