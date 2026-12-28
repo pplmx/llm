@@ -35,8 +35,8 @@ uv run python tests/property/mutation_harness.py    # mutation matrix
 | `CHANGELOG.md` `### Fixed` bullets | 32 unique | 28 code entries | 4 non-code  |
 
 **Total records: 542** (51 guard records `G-*`, 480 commit records `C-*`, 11 changelog-only
-records `CH-*`). Of these, **175 are `property-testable`**: all 51 guard-verified defects plus
-124 records converted from `example-guard`/`unclassified` over rounds 2-15.
+records `CH-*`). Of these, **180 are `property-testable`**: all 51 guard-verified defects plus
+129 records converted from `example-guard`/`unclassified` over rounds 2-16.
 
 Rules, all mechanical (implemented in `tests/property/inventory.py`):
 
@@ -92,18 +92,18 @@ housekeeping rather than a runtime defect).
 
 | Status              | Records | Meaning                                                       |
 | ------------------- | ------- | ------------------------------------------------------------- |
-| `property-testable` | 175     | Covered by a hypothesis property or a guard's regression test |
-| `example-guard`     | 337     | An example/behavioural regression test exists; not converted  |
+| `property-testable` | 180     | Covered by a hypothesis property or a guard's regression test |
+| `example-guard`     | 332     | An example/behavioural regression test exists; not converted  |
 | `unclassified`      | 30      | No test located for the record                                |
 | `non-code`          | 0       | Excluded — see section 2; never emitted as a record           |
 
-`example-guard` is now 337 commit records whose commit shipped a regression test in the
+`example-guard` is now 332 commit records whose commit shipped a regression test in the
 same change; every guard record is mapped. `unclassified` is 19 `src/`-touching fix
 commits with no test in the tree plus the 11 unlinked changelog-only records.
 
-## 4. Property-testable defects (175)
+## 4. Property-testable defects (180)
 
-One representative test per record; 82 further test functions in the same files support
+One representative test per record; 84 further test functions in the same files support
 these entries without being individually claimed (the checker prints them as a note).
 Reproduce the list with
 `uv run --frozen python scripts/check_bug_property_registry.py --list-property-tests`.
@@ -633,6 +633,18 @@ Round 15 converted 5 `example-guard` records; every test was mutation-checked RE
 | `C-0c8f93d8` | `test_core_quant_eval_round15.py::test_a_scalar_string_until_is_not_split_per_character`                 | a scalar string `until` is not split per character     |
 | `C-024fda0f` | `test_core_quant_eval_round15.py::test_training_weight_decay_must_be_finite_and_non_negative`            | weight_decay rejects negative and non-finite values    |
 
+### Round-16 additions (5 records)
+
+Round 16 converted 5 `example-guard` records; every test was mutation-checked RED.
+
+| Bug id       | New property test                                                                                     | Property asserted                                      |
+| ------------ | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| `C-2e769b2f` | `test_prune_eval_gen_round16.py::test_gradient_clip_val_never_accepts_a_negative`                     | gradient_clip_val rejects negative values              |
+| `C-43c918f1` | `test_prune_eval_gen_round16.py::test_magnitude_mask_keeps_exactly_the_top_k_count`                   | magnitude mask keeps exactly top-k by index            |
+| `C-3622b688` | `test_prune_eval_gen_round16.py::test_lm_task_perplexity_ignores_the_dataset_minus_100_mask`          | LM task perplexity ignores the -100 label mask         |
+| `C-423c229e` | `test_prune_eval_gen_round16.py::test_stream_generate_rejects_a_budget_at_or_over_the_context`        | stream_generate rejects impossible context budget      |
+| `C-453f075d` | `test_prune_eval_gen_round16.py::test_speculative_generate_rejects_an_empty_prompt`                   | speculative_generate rejects an empty prompt           |
+
 The 61 non-code fix commits and 4 non-code changelog bullets are excluded, not silently
 dropped: section 2 lists them and their reasons.
 
@@ -671,7 +683,7 @@ Round 15 added `batch-stop-decodes-whole-characters`: the `batch_generate` stop 
   unlinked, so the 542 total is an upper bound on distinct defects.
 - Rounds 2-14 selected cheap, CPU-only, pure-function/state-machine defects. The 119
   converted records are those where the fix commit's diff gives a small, portable mutation;
-  the remaining 337 example-guard records are fix commits whose trigger needs HTTP, IO,
+  the remaining 332 example-guard records are fix commits whose trigger needs HTTP, IO,
   distributed collectives or a real model forward. Every guard record is mapped to a test
   (property test or the guard's own regression test) and covered by the mutation matrix.
 - Root cause/impact for commit records are extracted from the commit body's first two

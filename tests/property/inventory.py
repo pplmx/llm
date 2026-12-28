@@ -233,6 +233,12 @@ MANUAL_PROPERTY_COVERAGE: dict[str, str] = {
     "C-027b35e4": "tests/property/test_core_quant_eval_round15.py::test_smoothquant_alpha_error_accepts_a_low_precision_bias",
     "C-0c8f93d8": "tests/property/test_core_quant_eval_round15.py::test_a_scalar_string_until_is_not_split_per_character",
     "C-024fda0f": "tests/property/test_core_quant_eval_round15.py::test_training_weight_decay_must_be_finite_and_non_negative",
+    # Round 16
+    "C-2e769b2f": "tests/property/test_prune_eval_gen_round16.py::test_gradient_clip_val_never_accepts_a_negative",
+    "C-43c918f1": "tests/property/test_prune_eval_gen_round16.py::test_magnitude_mask_keeps_exactly_the_top_k_count",
+    "C-3622b688": "tests/property/test_prune_eval_gen_round16.py::test_lm_task_perplexity_ignores_the_dataset_minus_100_mask",
+    "C-423c229e": "tests/property/test_prune_eval_gen_round16.py::test_stream_generate_rejects_a_budget_at_or_over_the_context",
+    "C-453f075d": "tests/property/test_prune_eval_gen_round16.py::test_speculative_generate_rejects_an_empty_prompt",
 }
 
 

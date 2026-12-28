@@ -1067,6 +1067,47 @@ CUSTOM_MUTATIONS: tuple[Mutation, ...] = (
             f"{PROPERTY_TESTS}/test_quant_hf_config_round13.py::test_the_published_dtype_falls_back_to_the_embedding_for_a_quantized_head",
         ),
     ),
+    # --- round 16: gradient_clip_val bound, magnitude prune ties, perplexity
+    # -100 mask, context budget and speculative empty prompt ---
+    Mutation(
+        "gradient-clip-val-bound",
+        "src/llm/training/core/config.py",
+        "    gradient_clip_val: float = Field(\n        1.0,\n        ge=0,",
+        "    gradient_clip_val: float = Field(\n        1.0,",
+        (f"{PROPERTY_TESTS}/test_prune_eval_gen_round16.py::test_gradient_clip_val_never_accepts_a_negative",),
+    ),
+    Mutation(
+        "magnitude-prune-ties",
+        "src/llm/quantization/prune.py",
+        "    _, indices = torch.topk(flat, keep)\n    mask = torch.zeros_like(flat)\n    mask[indices] = 1.0\n    return mask.view_as(weight).to(weight.dtype)",
+        "    threshold = torch.topk(flat, keep).values[-1]\n    return (weight.abs() >= threshold).to(weight.dtype)",
+        (f"{PROPERTY_TESTS}/test_prune_eval_gen_round16.py::test_magnitude_mask_keeps_exactly_the_top_k_count",),
+    ),
+    Mutation(
+        "lm-task-ignore-minus-100",
+        "src/llm/evaluation/eval_tasks/lm_task.py",
+        "        self.metrics = [PerplexityMetric(ignore_index=-100)]",
+        '        self.metrics = [PerplexityMetric(ignore_index=getattr(self.tokenizer, "pad_token_id", None))]',
+        (
+            f"{PROPERTY_TESTS}/test_prune_eval_gen_round16.py::test_lm_task_perplexity_ignores_the_dataset_minus_100_mask",
+        ),
+    ),
+    Mutation(
+        "context-budget-rejected",
+        "src/llm/generation/eager.py",
+        "    if max_seq_len is not None and max_new_tokens >= max_seq_len:",
+        "    if False:",
+        (
+            f"{PROPERTY_TESTS}/test_prune_eval_gen_round16.py::test_stream_generate_rejects_a_budget_at_or_over_the_context",
+        ),
+    ),
+    Mutation(
+        "speculative-empty-prompt",
+        "src/llm/generation/speculative.py",
+        '    if not prompt_ids:\n        # Mirror the eager backend\'s empty-prompt fix:\n        # an empty prompt decodes to zero tokens, and the very first scoring\n        # slice ``target_logits[0, context_len - 1 : ...]`` with ``[-1:]`` on\n        # a 0-length row raises an opaque IndexError. Reject it explicitly.\n        raise ValueError("prompt must decode to at least one token (got an empty token sequence)")',
+        '    if False:\n        raise ValueError("prompt must decode to at least one token (got an empty token sequence)")',
+        (f"{PROPERTY_TESTS}/test_prune_eval_gen_round16.py::test_speculative_generate_rejects_an_empty_prompt",),
+    ),
     # --- round 15: prefix-tuning layout, PTQ scale checks, SmoothQuant dtype,
     # scalar until and weight_decay bounds ---
     Mutation(
