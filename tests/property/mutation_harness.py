@@ -1067,6 +1067,47 @@ CUSTOM_MUTATIONS: tuple[Mutation, ...] = (
             f"{PROPERTY_TESTS}/test_quant_hf_config_round13.py::test_the_published_dtype_falls_back_to_the_embedding_for_a_quantized_head",
         ),
     ),
+    # --- round 26: PPO prompt_len, MLA half precision, paged causal overlay,
+    # GradScaler skipped steps and max_steps hard cap ---
+    Mutation(
+        "ppo-prompt-len-excludes-padding",
+        "src/llm/training/rlhf/ppo_trainer.py",
+        "                prompt_len = int(attention_mask[i].sum().long()) - resp_len\n                positions = prompt_len - 1 + torch.arange(resp_len, device=all_values.device)",
+        "                prompt_len = (1 - response_mask[i]).sum().long()\n                positions = prompt_len - 1 + torch.arange(resp_len, device=all_values.device)",
+        (f"{PROPERTY_TESTS}/test_mla_paged_ppo_engine_round26.py::test_ppo_prompt_len_excludes_trailing_padding",),
+    ),
+    Mutation(
+        "mla-latent-weights-dtype",
+        "src/llm/core/attn/mla.py",
+        "            torch.ones(batch_size, 1, self.num_latents, device=latent_output.device, dtype=latent_output.dtype)",
+        "            torch.ones(batch_size, 1, self.num_latents, device=latent_output.device)",
+        (f"{PROPERTY_TESTS}/test_mla_paged_ppo_engine_round26.py::test_mla_forward_supports_half_precision",),
+    ),
+    Mutation(
+        "paged-causal-only-prefill-rows",
+        "src/llm/core/paged_attention/attention.py",
+        "        if query_lens is not None:\n            causal = causal & (query_lens.to(q.device).reshape(-1, 1, 1, 1) > 1)\n        attention_mask = attention_mask | causal",
+        "        attention_mask = attention_mask | causal",
+        (
+            f"{PROPERTY_TESTS}/test_mla_paged_ppo_engine_round26.py::test_paged_attention_decode_row_is_not_causally_clamped",
+        ),
+    ),
+    Mutation(
+        "gradscaler-skip-does-not-step",
+        "src/llm/training/core/engine.py",
+        '                if not step_skipped:\n                    # Fire ``on_optimizer_step`` BEFORE zero_grad so\n                    # gradient-reading observers (AdaLoRA EMA tracker) get\n                    # the real gradients, not the post-zero zeros.\n                    self._run_callbacks("on_optimizer_step", epoch=epoch, batch_idx=batch_idx)\n                self.optimizer.zero_grad(set_to_none=True)\n                if not step_skipped:\n                    self.global_step += 1',
+        '                self._run_callbacks("on_optimizer_step", epoch=epoch, batch_idx=batch_idx)\n                self.optimizer.zero_grad(set_to_none=True)\n                self.global_step += 1',
+        (
+            f"{PROPERTY_TESTS}/test_mla_paged_ppo_engine_round26.py::test_gradscaler_skipped_step_does_not_advance_engine_step",
+        ),
+    ),
+    Mutation(
+        "engine-max-steps-hard-cap",
+        "src/llm/training/core/engine.py",
+        "            if max_steps > 0 and self.global_step >= max_steps:",
+        "            if False:",
+        (f"{PROPERTY_TESTS}/test_mla_paged_ppo_engine_round26.py::test_engine_max_steps_is_a_hard_cap",),
+    ),
     # --- round 25: PPO masked loss/KL, FP8 dead-branch guard, PTQ dtype
     # safety, rolling loglikelihood final token and earliest stop strip ---
     Mutation(

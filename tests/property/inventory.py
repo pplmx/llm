@@ -293,6 +293,12 @@ MANUAL_PROPERTY_COVERAGE: dict[str, str] = {
     "C-b0e1da89": "tests/property/test_ppo_quant_eval_round25.py::test_fp8_static_calibration_refuses_a_dead_branch",
     "C-c54d4923": "tests/property/test_ppo_quant_eval_round25.py::test_quantized_linear_forward_is_dtype_safe_after_cast",
     "C-5145c97d": "tests/property/test_ppo_quant_eval_round25.py::test_rolling_loglikelihood_scores_the_final_token",
+    # Round 26
+    "C-17849f7c": "tests/property/test_mla_paged_ppo_engine_round26.py::test_ppo_prompt_len_excludes_trailing_padding",
+    "C-5b3a8613": "tests/property/test_mla_paged_ppo_engine_round26.py::test_mla_forward_supports_half_precision",
+    "C-994d6320": "tests/property/test_mla_paged_ppo_engine_round26.py::test_paged_attention_decode_row_is_not_causally_clamped",
+    "C-e1b80bb4": "tests/property/test_mla_paged_ppo_engine_round26.py::test_gradscaler_skipped_step_does_not_advance_engine_step",
+    "C-e885abaf": "tests/property/test_mla_paged_ppo_engine_round26.py::test_engine_max_steps_is_a_hard_cap",
 }
 
 
