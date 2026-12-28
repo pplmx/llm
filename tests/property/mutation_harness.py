@@ -1067,6 +1067,45 @@ CUSTOM_MUTATIONS: tuple[Mutation, ...] = (
             f"{PROPERTY_TESTS}/test_quant_hf_config_round13.py::test_the_published_dtype_falls_back_to_the_embedding_for_a_quantized_head",
         ),
     ),
+    # --- round 41: plugin registry callable/overwrite/collision, LMTask
+    # batch guard and hf_loader unexpected weights ---
+    Mutation(
+        "plugins-registry-callable-check",
+        "src/llm/runtime/plugins.py",
+        "        if not callable(factory):\n            logger.error(\n                \"Entry point '%s' in group '%s' resolved to %s, which is not callable; skipped.\",\n                ep.name,\n                group,\n                type(factory).__name__,\n            )\n            continue\n",
+        "",
+        (
+            f"{PROPERTY_TESTS}/test_registry_loader_eval_round41.py::test_registry_loader_rejects_non_callable_entry_points",
+        ),
+    ),
+    Mutation(
+        "plugins-registry-overwrite-replace",
+        "src/llm/runtime/plugins.py",
+        "        if preexisting:\n            # ``overwrite=True`` and the name is already registered:\n            # ``Registry.register`` would raise, so use the explicit\n            # replace path.\n            registry.replace(ep.name, factory)\n        else:\n            registry.register(ep.name, factory)",
+        "        registry.register(ep.name, factory)",
+        (f"{PROPERTY_TESTS}/test_registry_loader_eval_round41.py::test_registry_loader_overwrite_replaces_existing",),
+    ),
+    Mutation(
+        "plugins-registry-collision-warning",
+        "src/llm/runtime/plugins.py",
+        '            logger.warning(\n                "Skipping entry point \'%s\' in group \'%s\': name already "\n                "registered (built-in or earlier plugin); pass overwrite=True "\n                "to replace it.",\n                ep.name,\n                group,\n            )\n            continue',
+        "            continue",
+        (f"{PROPERTY_TESTS}/test_registry_loader_eval_round41.py::test_registry_loader_warns_on_builtin_collision",),
+    ),
+    Mutation(
+        "lm-task-positive-batch-size",
+        "src/llm/evaluation/eval_tasks/lm_task.py",
+        '        if batch_size < 1:\n            # ``batched(x, 0)`` raises a bare "n must be at least one" that\n            # names neither the caller\'s config nor the offending value —\n            # not a usable config error. Fail fast at construction.\n            raise ValueError(f"batch_size must be >= 1, got {batch_size!r}")',
+        '        if False:\n            raise ValueError(f"batch_size must be >= 1, got {batch_size!r}")',
+        (f"{PROPERTY_TESTS}/test_registry_loader_eval_round41.py::test_lm_task_rejects_nonpositive_batch_size",),
+    ),
+    Mutation(
+        "hf-loader-reject-foreign-weights",
+        "src/llm/compat/hf_loader.py",
+        '    if foreign_unconsumed:\n        raise ValueError(\n            f"checkpoint has {len(foreign_unconsumed)} weight(s) the {architecture!r} mapping does not cover "\n            f"(first: {sorted(foreign_unconsumed)[:5]}); refusing to silently drop them at random init"\n        )',
+        '    if False:\n        raise ValueError("foreign")',
+        (f"{PROPERTY_TESTS}/test_registry_loader_eval_round41.py::test_from_pretrained_rejects_unexpected_extra_keys",),
+    ),
     # --- round 40: SFT front truncation, over-window completion drop,
     # non-finite penalties/logit_bias, perplexity coercion and metric names ---
     Mutation(

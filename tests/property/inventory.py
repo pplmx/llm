@@ -383,6 +383,12 @@ MANUAL_PROPERTY_COVERAGE: dict[str, str] = {
     "C-cbdd384c": "tests/property/test_data_eval_metrics_round40.py::test_penalty_helpers_reject_nonfinite_values",
     "C-9a7a0c45": "tests/property/test_data_eval_metrics_round40.py::test_perplexity_accepts_1d_and_rejects_ragged_references",
     "C-a286e44a": "tests/property/test_data_eval_metrics_round40.py::test_resolve_metrics_rejects_unknown_names",
+    # Round 41
+    "C-352217a0": "tests/property/test_registry_loader_eval_round41.py::test_registry_loader_rejects_non_callable_entry_points",
+    "C-a8355841": "tests/property/test_registry_loader_eval_round41.py::test_registry_loader_overwrite_replaces_existing",
+    "C-d7dabcb3": "tests/property/test_registry_loader_eval_round41.py::test_registry_loader_warns_on_builtin_collision",
+    "C-a4094a66": "tests/property/test_registry_loader_eval_round41.py::test_lm_task_rejects_nonpositive_batch_size",
+    "C-bc9301bd": "tests/property/test_registry_loader_eval_round41.py::test_from_pretrained_rejects_unexpected_extra_keys",
 }
 
 
