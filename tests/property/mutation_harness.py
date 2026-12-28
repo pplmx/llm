@@ -1067,6 +1067,49 @@ CUSTOM_MUTATIONS: tuple[Mutation, ...] = (
             f"{PROPERTY_TESTS}/test_quant_hf_config_round13.py::test_the_published_dtype_falls_back_to_the_embedding_for_a_quantized_head",
         ),
     ),
+    # --- round 22: ALiBi slopes, causal prefill derivation, PPO GAE bounds and
+    # empty eval corpus ---
+    Mutation(
+        "alibi-extra-head-slopes",
+        "src/llm/core/alibi.py",
+        "        extra_powers = torch.arange(1, 2 * num_remaining, 2)",
+        "        extra_powers = torch.arange(1, num_remaining + 1)",
+        (
+            f"{PROPERTY_TESTS}/test_alibi_attn_ppo_eval_round22.py::test_alibi_non_power_of_two_slopes_match_the_reference",
+        ),
+    ),
+    Mutation(
+        "mha-prefill-has-past-derived",
+        "src/llm/core/attn/mha.py",
+        "                has_past = bool((start_pos.min() > 0).item()) if isinstance(start_pos, Tensor) else int(start_pos) > 0\n                k, v = kv_cache.update_at_indices(batch_indices, k, v, start_pos)",
+        "                has_past = True\n                k, v = kv_cache.update_at_indices(batch_indices, k, v, start_pos)",
+        (f"{PROPERTY_TESTS}/test_alibi_attn_ppo_eval_round22.py::test_batch_indices_prefill_is_causal",),
+    ),
+    Mutation(
+        "flash-prefill-has-past-derived",
+        "src/llm/core/attn/flash_attn.py",
+        "                k, v = kv_cache.update_at_indices(batch_indices, k, v, start_pos)\n                has_past = bool((start_pos.min() > 0).item()) if isinstance(start_pos, Tensor) else int(start_pos) > 0",
+        "                k, v = kv_cache.update_at_indices(batch_indices, k, v, start_pos)\n                has_past = True",
+        (
+            f"{PROPERTY_TESTS}/test_alibi_attn_ppo_eval_round22.py::test_attention_backends_derive_has_past_from_start_pos",
+        ),
+    ),
+    Mutation(
+        "ppo-gae-bounds",
+        "src/llm/training/core/config.py",
+        "    gae_lambda: float = Field(\n        0.95,\n        ge=0,\n        le=1,\n        allow_inf_nan=False,",
+        "    gae_lambda: float = Field(\n        0.95,",
+        (f"{PROPERTY_TESTS}/test_alibi_attn_ppo_eval_round22.py::test_ppo_gamma_and_gae_lambda_are_bounded",),
+    ),
+    Mutation(
+        "lm-task-empty-predict",
+        "src/llm/evaluation/eval_tasks/lm_task.py",
+        "        if not results:\n            # Empty eval set (e.g. an empty corpus file): return an\n            # empty 3-D prediction instead of crashing on\n            # ``torch.cat([])``. The metric layer already reports ``inf``\n            # for a zero-size batch (perplexity is undefined), so an\n            # appropriately-shaped empty tensor keeps the whole\n            # evaluation pipeline (run() + evaluate()) alive.\n            return torch.empty(0, 0, 0)",
+        "        if False:\n            return torch.empty(0, 0, 0)",
+        (
+            f"{PROPERTY_TESTS}/test_alibi_attn_ppo_eval_round22.py::test_lm_task_empty_corpus_predicts_empty_and_reports_inf",
+        ),
+    ),
     # --- round 21: dedup survivor skip/scope, PromptDataset non-dict rows, SFT
     # empty responses and LMTask context clamping ---
     Mutation(
