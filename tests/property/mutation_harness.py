@@ -1067,6 +1067,43 @@ CUSTOM_MUTATIONS: tuple[Mutation, ...] = (
             f"{PROPERTY_TESTS}/test_quant_hf_config_round13.py::test_the_published_dtype_falls_back_to_the_embedding_for_a_quantized_head",
         ),
     ),
+    # --- round 37: speculative context truncation, filtered acceptance,
+    # undecodable tail mask, batch truncation order and lm_eval string stops ---
+    Mutation(
+        "speculative-context-truncation",
+        "src/llm/generation/speculative.py",
+        "    if max_seq_len is not None and len(prompt_ids) + max_new_tokens > max_seq_len:\n        keep = max(1, max_seq_len - max_new_tokens)\n        prompt_ids = prompt_ids[-keep:]",
+        "    if False:\n        keep = max(1, max_seq_len - max_new_tokens)\n        prompt_ids = prompt_ids[-keep:]",
+        (f"{PROPERTY_TESTS}/test_gen_parity_masks_round37.py::test_speculative_truncates_long_prompt_like_eager",),
+    ),
+    Mutation(
+        "speculative-filtered-acceptance",
+        "src/llm/generation/speculative.py",
+        "        target_probs = sampling_probs(target_relevant, temperature=temperature, top_k=top_k, top_p=top_p)",
+        "        target_probs = sampling_probs(target_relevant, temperature=temperature)",
+        (f"{PROPERTY_TESTS}/test_gen_parity_masks_round37.py::test_speculative_acceptance_uses_filtered_distribution",),
+    ),
+    Mutation(
+        "sampling-undecodable-tail-mask",
+        "src/llm/generation/sampling.py",
+        '    if logits.dim() == 1:\n        logits[tokenizer_vocab_size:] = -float("inf")\n    else:\n        logits[:, tokenizer_vocab_size:] = -float("inf")',
+        "    pass",
+        (f"{PROPERTY_TESTS}/test_gen_parity_masks_round37.py::test_mask_undecodable_logits_pins_tail_to_neg_inf",),
+    ),
+    Mutation(
+        "eager-batch-truncate-before-pad",
+        "src/llm/generation/eager.py",
+        "    if truncate_len > 0:\n        max_prompt_len = max(len(ids) for ids in encoded_prompts)\n        if max_prompt_len + max_new_tokens > max_seq_len:\n            encoded_prompts = [ids[-truncate_len:] if len(ids) > truncate_len else ids for ids in encoded_prompts]",
+        "    if False:\n        max_prompt_len = max(len(ids) for ids in encoded_prompts)",
+        (f"{PROPERTY_TESTS}/test_gen_parity_masks_round37.py::test_batch_generate_truncates_before_penalties",),
+    ),
+    Mutation(
+        "lm-eval-string-until-stop",
+        "src/llm/evaluation/harness/lm_eval_lm.py",
+        "        decoded = self.tokenizer.decode(generated)\n        return any(isinstance(stop, str) and stop and decoded.endswith(stop) for stop in until)",
+        "        return False",
+        (f"{PROPERTY_TESTS}/test_gen_parity_masks_round37.py::test_lm_eval_generate_until_stops_on_string_until",),
+    ),
     # --- round 36: speculative residual, EOS halt, draft budget, empty prompt
     # and per-row sampling top-k ---
     Mutation(

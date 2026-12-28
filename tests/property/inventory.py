@@ -359,6 +359,12 @@ MANUAL_PROPERTY_COVERAGE: dict[str, str] = {
     "C-f125ba16": "tests/property/test_speculative_generation_round36.py::test_speculative_draft_budget_stays_within_context",
     "C-21a3cd81": "tests/property/test_speculative_generation_round36.py::test_speculative_rejects_empty_prompt_with_value_error",
     "C-430a8b72": "tests/property/test_speculative_generation_round36.py::test_sampling_probs_top_k_is_per_row",
+    # Round 37
+    "C-04572e77": "tests/property/test_gen_parity_masks_round37.py::test_speculative_truncates_long_prompt_like_eager",
+    "C-22183f75": "tests/property/test_gen_parity_masks_round37.py::test_speculative_acceptance_uses_filtered_distribution",
+    "C-9be98d9b": "tests/property/test_gen_parity_masks_round37.py::test_mask_undecodable_logits_pins_tail_to_neg_inf",
+    "C-aad2a56a": "tests/property/test_gen_parity_masks_round37.py::test_batch_generate_truncates_before_penalties",
+    "C-7bba7f44": "tests/property/test_gen_parity_masks_round37.py::test_lm_eval_generate_until_stops_on_string_until",
 }
 
 
