@@ -317,6 +317,12 @@ MANUAL_PROPERTY_COVERAGE: dict[str, str] = {
     "C-4f77c3d2": "tests/property/test_sampling_mask_tokenizers_round29.py::test_tokens_to_spectrogram_empty_raises_value_error",
     "C-42cfb242": "tests/property/test_sampling_mask_tokenizers_round29.py::test_simple_tokenizer_registers_declared_eos_bos",
     "C-f4c6e285": "tests/property/test_sampling_mask_tokenizers_round29.py::test_bpe_unk_token_id_exposes_pad_alias_only_when_pad_missing",
+    # Round 30
+    "C-477f3d2f": "tests/property/test_gguf_asr_dpo_gae_rope_round30.py::test_gguf_writer_rejects_empty_tensors",
+    "C-27522b4c": "tests/property/test_gguf_asr_dpo_gae_rope_round30.py::test_asr_codec_bound_rejects_vocab_at_or_above_n_mels_minus_one",
+    "C-20433930": "tests/property/test_gguf_asr_dpo_gae_rope_round30.py::test_dpo_dataset_drops_overlong_prompt_rows",
+    "C-8b07c295": "tests/property/test_gguf_asr_dpo_gae_rope_round30.py::test_ppo_gae_truncated_episode_bootstraps_from_terminal_value",
+    "C-78a433d5": "tests/property/test_gguf_asr_dpo_gae_rope_round30.py::test_rope_grows_for_absolute_position_ids_beyond_max_seq_len",
 }
 
 

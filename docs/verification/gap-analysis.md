@@ -34,8 +34,8 @@ O(tokens × top_k) 次 device→host 同步。消除它以后，8192 tokens 单�
 
 分类来自 `tests/property/inventory.py` 的机械规则：
 
-- **property-testable（245）**：有 Hypothesis 性质测试，且尽可能经过 mutation 验证；
-- **example-guard（267）**：已有行为/回归测试，但缺陷依赖 HTTP、真实 IO、线程时序或一次性
+- **property-testable（250）**：有 Hypothesis 性质测试，且尽可能经过 mutation 验证；
+- **example-guard（262）**：已有行为/回归测试，但缺陷依赖 HTTP、真实 IO、线程时序或一次性
   工具流程，难以写成便宜且确定的性质；
 - **unclassified（31）**：没有定位到测试的 src 修复；报告逐条列明，未伪装成已覆盖。
 
@@ -52,7 +52,7 @@ O(tokens × top_k) 次 device→host 同步。消除它以后，8192 tokens 单�
 
 ## 当前仍可推进的工作
 
-1. 继续转换 267 + 30 条记录中的可性质化项；
+1. 继续转换 262 + 30 条记录中的可性质化项；
 2. 评估 prefill paged gather 的 engine 级收益、RoPE `position_ids.max().item()` 等剩余热点；
 3. 对 proved 不变量做独立复核与 ADR 对照，修正隐含前提；
 4. 在不破坏功能前提下继续做 symbol 级死代码清理（目前上限约 0.010%）。

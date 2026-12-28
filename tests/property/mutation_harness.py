@@ -1067,6 +1067,49 @@ CUSTOM_MUTATIONS: tuple[Mutation, ...] = (
             f"{PROPERTY_TESTS}/test_quant_hf_config_round13.py::test_the_published_dtype_falls_back_to_the_embedding_for_a_quantized_head",
         ),
     ),
+    # --- round 30: GGUF empty tensors, ASR codec bound, DPO overlong prompt,
+    # PPO truncated GAE bootstrap and RoPE absolute position growth ---
+    Mutation(
+        "gguf-writer-empty-tensor-guard",
+        "src/llm/export/gguf/writer.py",
+        '        if arr.size == 0:\n            # An empty tensor is never a legitimate weight. In the quantized\n            # types it also crashed with a raw ``ZeroDivisionError``\n            # (``data_per_block = data.size // scales.size`` → ``0 // 0``)\n            # deep inside block serialization (GGUF deep-dive finding #3).\n            # Reject it up front so the export fails with a clear message.\n            raise ValueError(f"tensor {name!r}: empty tensors (0 elements) are not supported")\n',
+        "",
+        (f"{PROPERTY_TESTS}/test_gguf_asr_dpo_gae_rope_round30.py::test_gguf_writer_rejects_empty_tensors",),
+    ),
+    Mutation(
+        "asr-codec-bound-n-mels-minus-one",
+        "src/llm/multimodal/data.py",
+        "        if self.asr_vocab >= self.audio_mels - 1:",
+        "        if False:",
+        (
+            f"{PROPERTY_TESTS}/test_gguf_asr_dpo_gae_rope_round30.py::test_asr_codec_bound_rejects_vocab_at_or_above_n_mels_minus_one",
+        ),
+    ),
+    Mutation(
+        "dpo-overlong-prompt-drop",
+        "src/llm/data/datasets/dpo.py",
+        '                        prompt_ids = self.tokenizer.encode(item["prompt"])\n                        if len(prompt_ids) >= self.max_seq_len:\n                            logger.warning(\n                                "Skipping DPO item whose prompt alone reaches max_seq_len=%d: "\n                                "the completion is truncated away entirely and the preference "\n                                "signal is empty.",\n                                self.max_seq_len,\n                            )\n                            continue\n',
+        '                        prompt_ids = self.tokenizer.encode(item["prompt"])\n',
+        (f"{PROPERTY_TESTS}/test_gguf_asr_dpo_gae_rope_round30.py::test_dpo_dataset_drops_overlong_prompt_rows",),
+    ),
+    Mutation(
+        "ppo-truncated-gae-bootstrap",
+        "src/llm/training/rlhf/rollout_buffer.py",
+        "                terminal = sample.terminal_value if sample.truncated else None\n                advantages = _gae_advantages(\n                    values,\n                    sample.rewards,\n                    terminal_value=terminal,",
+        "                terminal = None\n                advantages = _gae_advantages(\n                    values,\n                    sample.rewards,\n                    terminal_value=terminal,",
+        (
+            f"{PROPERTY_TESTS}/test_gguf_asr_dpo_gae_rope_round30.py::test_ppo_gae_truncated_episode_bootstraps_from_terminal_value",
+        ),
+    ),
+    Mutation(
+        "rope-cache-absolute-position-growth",
+        "src/llm/core/rope.py",
+        "        cover_len = int(position_ids.max().item()) + 1 if position_ids is not None else seq_len\n        self._update_cos_sin_cache(max(cover_len, seq_len), q.device, q.dtype)",
+        "        self._update_cos_sin_cache(max(seq_len, self.max_seq_len), q.device, q.dtype)",
+        (
+            f"{PROPERTY_TESTS}/test_gguf_asr_dpo_gae_rope_round30.py::test_rope_grows_for_absolute_position_ids_beyond_max_seq_len",
+        ),
+    ),
     # --- round 29: float32 sampling probs, sdpa non-bool masks, empty ASR
     # tokens, SimpleCharacterTokenizer EOS/BOS and BPE unk introspection ---
     Mutation(
