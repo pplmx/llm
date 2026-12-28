@@ -1067,6 +1067,67 @@ CUSTOM_MUTATIONS: tuple[Mutation, ...] = (
             f"{PROPERTY_TESTS}/test_quant_hf_config_round13.py::test_the_published_dtype_falls_back_to_the_embedding_for_a_quantized_head",
         ),
     ),
+    # --- round 32: HFTokenizer vocab width, MLA norm ownership, synthetic
+    # data num_samples guards, GPTQ calibration batches and lm_eval windows ---
+    Mutation(
+        "hf-tokenizer-vocab-size",
+        "src/llm/tokenization/tokenizer.py",
+        "        return len(self._tokenizer)",
+        "        return self._tokenizer.vocab_size",
+        (
+            f"{PROPERTY_TESTS}/test_tokenizer_mla_data_eval_round32.py::test_hf_tokenizer_vocab_size_counts_added_tokens",
+        ),
+    ),
+    Mutation(
+        "mla-include-norm-residual",
+        "src/llm/core/attn/mla.py",
+        "        self.norm = nn.LayerNorm(hidden_size, eps=eps, **factory_kwargs) if include_norm_residual else None",
+        "        self.norm = nn.LayerNorm(hidden_size, eps=eps, **factory_kwargs)",
+        (f"{PROPERTY_TESTS}/test_tokenizer_mla_data_eval_round32.py::test_mla_plain_sublayer_never_owns_a_norm",),
+    ),
+    Mutation(
+        "model-config-mla-rope-reject",
+        "src/llm/models/config.py",
+        '        if self.use_rope and self.attn_impl not in ("mha", "flash_attn"):',
+        "        if False:",
+        (
+            f"{PROPERTY_TESTS}/test_tokenizer_mla_data_eval_round32.py::test_model_config_rejects_rope_for_mla_but_accepts_mha",
+        ),
+    ),
+    Mutation(
+        "synthetic-num-samples-guard",
+        "src/llm/data/modules/synthetic.py",
+        "        if num_samples < 1:",
+        "        if False:",
+        (
+            f"{PROPERTY_TESTS}/test_tokenizer_mla_data_eval_round32.py::test_synthetic_and_rejection_data_modules_reject_nonpositive_num_samples",
+        ),
+    ),
+    Mutation(
+        "rejection-num-samples-guard",
+        "src/llm/data/modules/rejection_sample.py",
+        "        if batch < 1:",
+        "        if False:",
+        (
+            f"{PROPERTY_TESTS}/test_tokenizer_mla_data_eval_round32.py::test_synthetic_and_rejection_data_modules_reject_nonpositive_num_samples",
+        ),
+    ),
+    Mutation(
+        "gptq-calibration-all-batches",
+        "src/llm/quantization/gptq.py",
+        "            for batch in calib_batches:\n                _ = model(batch.to(param_device))",
+        "            for batch in calib_batches[:1]:\n                _ = model(batch.to(param_device))",
+        (f"{PROPERTY_TESTS}/test_tokenizer_mla_data_eval_round32.py::test_gptq_calibration_forwards_every_batch",),
+    ),
+    Mutation(
+        "lm-eval-overlong-continuation",
+        "src/llm/evaluation/harness/lm_eval_lm.py",
+        "            full = (ctx_ids + cont_ids)[-max_len:]\n            # ``full`` keeps the LAST ``max_len`` tokens, so when a request\n            # exceeds the window we may drop context, continuation, or both.\n            # ``ctx_len`` = how many of ``full``'s tokens are context; the\n            # continuation tokens actually present in the window are\n            # ``full[ctx_len:]`` (NOT the full ``cont_ids`` — those can\n            # extend past the window).\n            ctx_len = max(0, len(full) - len(cont_ids))\n\n            # Tokens are scored shift-by-one: the token at window position\n            # ``p`` is predicted by logit row ``p - 1``, which exists only\n            # for ``p >= 1``. The first scorable token is at position\n            # ``max(ctx_len, 1)`` of ``full``:\n            #   - ``ctx_len >= 1``: all continuation tokens are scorable,\n            #     their predictors are rows ``ctx_len - 1 ... len(full) - 2``;\n            #   - ``ctx_len == 0`` (continuation alone fills/exceeds the\n            #     window): ``full[0]`` is the first continuation token whose\n            #     predictor (at ``full[-1]``) was truncated away, so the\n            #     first continuation token is unscorable and we start at\n            #     ``full[1]`` (predictors rows ``0 ... len(full) - 2``).\n            first_scorable = max(ctx_len, 1)\n            scorable = full[first_scorable:]\n            if not scorable:\n                # No scorable continuation token in the window (a single-token\n                # window with no predicting logit).\n                results.append((0.0, False))\n                continue\n\n            start_row = first_scorable - 1\n            input_tensor = torch.tensor([full], dtype=torch.long, device=self.device)\n            model_out = self.model(input_tensor, use_cache=False)\n            logits = model_out[0] if isinstance(model_out, tuple) else model_out\n            relevant = logits[0, start_row : start_row + len(scorable), :]\n            log_probs = torch.log_softmax(relevant, dim=-1)\n            # Row ``start_row + i`` predicts ``full[first_scorable + i]``.\n            cont_tensor = torch.tensor(scorable, device=self.device, dtype=torch.long)\n            row_index = torch.arange(len(scorable), device=self.device)\n            target_log_probs = log_probs[row_index, cont_tensor]\n            sum_logprob = float(target_log_probs.sum().item())\n\n            # Greedy match: argmax at each continuation position\n            # equals the continuation token.\n            greedy_tokens = relevant.argmax(dim=-1)\n            is_greedy = bool(torch.equal(greedy_tokens, cont_tensor))",
+        "            full = (ctx_ids + cont_ids)[-max_len:]\n            ctx_len = max(0, len(full) - len(cont_ids))\n            cont_len = len(cont_ids)\n\n            input_tensor = torch.tensor([full], dtype=torch.long, device=self.device)\n            model_out = self.model(input_tensor, use_cache=False)\n            logits = model_out[0] if isinstance(model_out, tuple) else model_out\n            # Log-probs at each continuation position: logits at\n            # ``ctx_len - 1 + i`` predicts ``full[ctx_len + i]``.\n            relevant = logits[0, max(0, ctx_len - 1) : ctx_len - 1 + cont_len, :]\n            log_probs = torch.log_softmax(relevant, dim=-1)\n            cont_tensor = torch.tensor(full[ctx_len:], device=self.device, dtype=torch.long)\n            target_log_probs = log_probs[torch.arange(cont_len, device=self.device), cont_tensor]\n            sum_logprob = float(target_log_probs.sum().item())\n\n            # Greedy match: argmax at each continuation position\n            # equals the continuation token.\n            greedy_tokens = relevant.argmax(dim=-1)\n            is_greedy = bool(torch.equal(greedy_tokens, cont_tensor))",
+        (
+            f"{PROPERTY_TESTS}/test_tokenizer_mla_data_eval_round32.py::test_lm_eval_loglikelihood_overlong_continuation_scores_within_window",
+        ),
+    ),
     # --- round 31: GGUF block interleave, relative offsets, arch key prefix,
     # generation metric empty references and SFT empty-response rows ---
     Mutation(

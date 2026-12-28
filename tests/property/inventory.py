@@ -329,6 +329,12 @@ MANUAL_PROPERTY_COVERAGE: dict[str, str] = {
     "C-835cbbd5": "tests/property/test_gguf_metrics_sft_round31.py::test_gguf_key_prefix_comes_from_general_architecture",
     "C-636e3b76": "tests/property/test_gguf_metrics_sft_round31.py::test_generation_metrics_empty_references_return_zero",
     "C-8cc0bc2e": "tests/property/test_gguf_metrics_sft_round31.py::test_sft_dataset_drops_empty_response_rows",
+    # Round 32
+    "C-b6dc8bab": "tests/property/test_tokenizer_mla_data_eval_round32.py::test_hf_tokenizer_vocab_size_counts_added_tokens",
+    "C-74464acb": "tests/property/test_tokenizer_mla_data_eval_round32.py::test_mla_plain_sublayer_never_owns_a_norm",
+    "C-74beb1cf": "tests/property/test_tokenizer_mla_data_eval_round32.py::test_synthetic_and_rejection_data_modules_reject_nonpositive_num_samples",
+    "C-655fc466": "tests/property/test_tokenizer_mla_data_eval_round32.py::test_gptq_calibration_forwards_every_batch",
+    "C-ae913eec": "tests/property/test_tokenizer_mla_data_eval_round32.py::test_lm_eval_loglikelihood_overlong_continuation_scores_within_window",
 }
 
 
