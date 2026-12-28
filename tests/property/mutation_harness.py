@@ -1067,6 +1067,43 @@ CUSTOM_MUTATIONS: tuple[Mutation, ...] = (
             f"{PROPERTY_TESTS}/test_quant_hf_config_round13.py::test_the_published_dtype_falls_back_to_the_embedding_for_a_quantized_head",
         ),
     ),
+    # --- round 21: dedup survivor skip/scope, PromptDataset non-dict rows, SFT
+    # empty responses and LMTask context clamping ---
+    Mutation(
+        "dedup-inmemory-skip-survivors",
+        "src/llm/data/sources.py",
+        "            seen.add(digest)\n            if skipped < skip:\n                skipped += 1\n                continue\n            yield text",
+        "            seen.add(digest)\n            yield text",
+        (f"{PROPERTY_TESTS}/test_dedup_datasets_eval_round21.py::test_dedup_in_memory_skip_counts_survivors",),
+    ),
+    Mutation(
+        "dedup-seen-scope-per-pass",
+        "src/llm/data/sources.py",
+        "        seen = set(self._persisted)\n        skipped = 0\n        for text in self.inner.iter_texts():",
+        "        seen = self._persisted\n        skipped = 0\n        for text in self.inner.iter_texts():",
+        (f"{PROPERTY_TESTS}/test_dedup_datasets_eval_round21.py::test_dedup_seen_set_is_scoped_per_pass",),
+    ),
+    Mutation(
+        "prompt-dataset-skip-non-dict",
+        "src/llm/data/datasets/prompt.py",
+        '                    if not isinstance(item, dict):\n                        # A scalar JSON row (bare string/number) would reach\n                        # ``item.get`` and die with a raw AttributeError\n                        # mid-setup. Skip it with context.\n                        logger.warning("Skipping prompt row that is not a JSON object: %r", item)\n                        skipped += 1\n                        continue',
+        "                    if False:\n                        continue",
+        (f"{PROPERTY_TESTS}/test_dedup_datasets_eval_round21.py::test_prompt_dataset_skips_non_dict_scalar_rows",),
+    ),
+    Mutation(
+        "sft-drop-empty-response-at-load",
+        "src/llm/data/datasets/sft.py",
+        '                    if not _response_text.strip():\n                        logger.warning(\n                            "Skipping SFT row with an empty response: there is no supervised token to train on."\n                        )\n                        continue',
+        "                    if False:\n                        continue",
+        (f"{PROPERTY_TESTS}/test_dedup_datasets_eval_round21.py::test_sft_empty_response_rows_are_dropped_at_load",),
+    ),
+    Mutation(
+        "lm-task-predict-context-clamp",
+        "src/llm/evaluation/eval_tasks/lm_task.py",
+        '        model_capacity = getattr(model, "max_seq_len", None)\n        if model_capacity is not None:\n            global_max_len = min(global_max_len, int(model_capacity))\n            # Truncate sequences longer than the model can attend to (rather\n            # than letting them overrun the table): the tail beyond capacity\n            # simply cannot be scored by this model.\n            inputs = [x[:global_max_len] for x in inputs]',
+        '        model_capacity = getattr(model, "max_seq_len", None)\n        if False:\n            global_max_len = min(global_max_len, int(model_capacity))',
+        (f"{PROPERTY_TESTS}/test_dedup_datasets_eval_round21.py::test_lm_task_predict_clamps_to_model_capacity",),
+    ),
     # --- round 20: missing config path, TextDataset padding labels, newline
     # fallback, perplexity empty split and empty-source warning ---
     Mutation(

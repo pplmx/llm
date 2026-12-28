@@ -263,6 +263,12 @@ MANUAL_PROPERTY_COVERAGE: dict[str, str] = {
     "C-2a2fffb9": "tests/property/test_config_data_eval_round20.py::test_undecodable_fallback_keeps_newline_tokens",
     "C-9caa7a4d": "tests/property/test_config_data_eval_round20.py::test_perplexity_empty_list_returns_inf_and_non_tensor_raises",
     "C-1631170e": "tests/property/test_config_data_eval_round20.py::test_local_source_warns_only_when_no_non_blank_lines",
+    # Round 21
+    "C-83dfc2e4": "tests/property/test_dedup_datasets_eval_round21.py::test_dedup_in_memory_skip_counts_survivors",
+    "C-d9619456": "tests/property/test_dedup_datasets_eval_round21.py::test_dedup_seen_set_is_scoped_per_pass",
+    "C-85879423": "tests/property/test_dedup_datasets_eval_round21.py::test_prompt_dataset_skips_non_dict_scalar_rows",
+    "C-ff421a6c": "tests/property/test_dedup_datasets_eval_round21.py::test_sft_empty_response_rows_are_dropped_at_load",
+    "C-c855e0e9": "tests/property/test_dedup_datasets_eval_round21.py::test_lm_task_predict_clamps_to_model_capacity",
 }
 
 

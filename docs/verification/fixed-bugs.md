@@ -35,8 +35,8 @@ uv run python tests/property/mutation_harness.py    # mutation matrix
 | `CHANGELOG.md` `### Fixed` bullets | 32 unique | 28 code entries | 4 non-code  |
 
 **Total records: 542** (51 guard records `G-*`, 480 commit records `C-*`, 11 changelog-only
-records `CH-*`). Of these, **200 are `property-testable`**: all 51 guard-verified defects plus
-149 records converted from `example-guard`/`unclassified` over rounds 2-20.
+records `CH-*`). Of these, **205 are `property-testable`**: all 51 guard-verified defects plus
+154 records converted from `example-guard`/`unclassified` over rounds 2-21.
 
 Rules, all mechanical (implemented in `tests/property/inventory.py`):
 
@@ -92,18 +92,18 @@ housekeeping rather than a runtime defect).
 
 | Status              | Records | Meaning                                                       |
 | ------------------- | ------- | ------------------------------------------------------------- |
-| `property-testable` | 200     | Covered by a hypothesis property or a guard's regression test |
-| `example-guard`     | 312     | An example/behavioural regression test exists; not converted  |
+| `property-testable` | 205     | Covered by a hypothesis property or a guard's regression test |
+| `example-guard`     | 307     | An example/behavioural regression test exists; not converted  |
 | `unclassified`      | 30      | No test located for the record                                |
 | `non-code`          | 0       | Excluded — see section 2; never emitted as a record           |
 
-`example-guard` is now 312 commit records whose commit shipped a regression test in the
+`example-guard` is now 307 commit records whose commit shipped a regression test in the
 same change; every guard record is mapped. `unclassified` is 19 `src/`-touching fix
 commits with no test in the tree plus the 11 unlinked changelog-only records.
 
-## 4. Property-testable defects (200)
+## 4. Property-testable defects (205)
 
-One representative test per record; 90 further test functions in the same files support
+One representative test per record; 91 further test functions in the same files support
 these entries without being individually claimed (the checker prints them as a note).
 Reproduce the list with
 `uv run --frozen python scripts/check_bug_property_registry.py --list-property-tests`.
@@ -693,6 +693,18 @@ Round 20 converted 5 `example-guard` records; every test was mutation-checked RE
 | `C-9caa7a4d` | `test_config_data_eval_round20.py::test_perplexity_empty_list_returns_inf_and_non_tensor_raises` | empty eval split reports inf; non-tensor raises TypeError |
 | `C-1631170e` | `test_config_data_eval_round20.py::test_local_source_warns_only_when_no_non_blank_lines`         | empty local source warns; non-empty stays quiet           |
 
+### Round-21 additions (5 records)
+
+Round 21 converted 5 `example-guard` records; every test was mutation-checked RED.
+
+| Bug id       | New property test                                                                       | Property asserted                                    |
+| ------------ | --------------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| `C-83dfc2e4` | `test_dedup_datasets_eval_round21.py::test_dedup_in_memory_skip_counts_survivors`       | in-memory dedup skip counts survivors, not raw rows  |
+| `C-d9619456` | `test_dedup_datasets_eval_round21.py::test_dedup_seen_set_is_scoped_per_pass`           | dedup seen-set is scoped per iteration pass          |
+| `C-85879423` | `test_dedup_datasets_eval_round21.py::test_prompt_dataset_skips_non_dict_scalar_rows`   | PromptDataset skips non-dict scalar rows             |
+| `C-ff421a6c` | `test_dedup_datasets_eval_round21.py::test_sft_empty_response_rows_are_dropped_at_load` | SFT empty-response rows are dropped at load          |
+| `C-c855e0e9` | `test_dedup_datasets_eval_round21.py::test_lm_task_predict_clamps_to_model_capacity`    | LMTask.predict clamps the batch to the model context |
+
 The 61 non-code fix commits and 4 non-code changelog bullets are excluded, not silently
 dropped: section 2 lists them and their reasons.
 
@@ -731,7 +743,7 @@ Round 15 added `batch-stop-decodes-whole-characters`: the `batch_generate` stop 
   unlinked, so the 542 total is an upper bound on distinct defects.
 - Rounds 2-14 selected cheap, CPU-only, pure-function/state-machine defects. The 119
   converted records are those where the fix commit's diff gives a small, portable mutation;
-  the remaining 312 example-guard records are fix commits whose trigger needs HTTP, IO,
+  the remaining 307 example-guard records are fix commits whose trigger needs HTTP, IO,
   distributed collectives or a real model forward. Every guard record is mapped to a test
   (property test or the guard's own regression test) and covered by the mutation matrix.
 - Root cause/impact for commit records are extracted from the commit body's first two
