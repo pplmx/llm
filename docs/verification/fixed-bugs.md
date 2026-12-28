@@ -35,8 +35,8 @@ uv run python tests/property/mutation_harness.py    # mutation matrix
 | `CHANGELOG.md` `### Fixed` bullets | 32 unique | 28 code entries | 4 non-code  |
 
 **Total records: 542** (51 guard records `G-*`, 480 commit records `C-*`, 11 changelog-only
-records `CH-*`). Of these, **185 are `property-testable`**: all 51 guard-verified defects plus
-134 records converted from `example-guard`/`unclassified` over rounds 2-17.
+records `CH-*`). Of these, **190 are `property-testable`**: all 51 guard-verified defects plus
+139 records converted from `example-guard`/`unclassified` over rounds 2-18.
 
 Rules, all mechanical (implemented in `tests/property/inventory.py`):
 
@@ -92,18 +92,18 @@ housekeeping rather than a runtime defect).
 
 | Status              | Records | Meaning                                                       |
 | ------------------- | ------- | ------------------------------------------------------------- |
-| `property-testable` | 185     | Covered by a hypothesis property or a guard's regression test |
-| `example-guard`     | 327     | An example/behavioural regression test exists; not converted  |
+| `property-testable` | 190     | Covered by a hypothesis property or a guard's regression test |
+| `example-guard`     | 322     | An example/behavioural regression test exists; not converted  |
 | `unclassified`      | 30      | No test located for the record                                |
 | `non-code`          | 0       | Excluded — see section 2; never emitted as a record           |
 
-`example-guard` is now 327 commit records whose commit shipped a regression test in the
+`example-guard` is now 322 commit records whose commit shipped a regression test in the
 same change; every guard record is mapped. `unclassified` is 19 `src/`-touching fix
 commits with no test in the tree plus the 11 unlinked changelog-only records.
 
-## 4. Property-testable defects (185)
+## 4. Property-testable defects (190)
 
-One representative test per record; 86 further test functions in the same files support
+One representative test per record; 88 further test functions in the same files support
 these entries without being individually claimed (the checker prints them as a note).
 Reproduce the list with
 `uv run --frozen python scripts/check_bug_property_registry.py --list-property-tests`.
@@ -657,6 +657,18 @@ Round 17 converted 5 `example-guard` records; every test was mutation-checked RE
 | `C-6bbc35d3` | `test_lora_cal_dedup_round17.py::test_calibration_register_hooks_is_idempotent`                    | calibration register_hooks is idempotent               |
 | `C-6e2ded5d` | `test_lora_cal_dedup_round17.py::test_hf_stream_skip_counts_survivors`                             | HF streaming skip counts survivors, not raw rows       |
 
+### Round-18 additions (5 records)
+
+Round 18 converted 5 `example-guard` records; every test was mutation-checked RED.
+
+| Bug id       | New property test                                                                                   | Property asserted                                      |
+| ------------ | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| `C-8cf2e3e2` | `test_sampling_streaming_ppo_round18.py::test_negative_sampling_temperature_is_refused`             | negative sampling temperature is refused               |
+| `C-c0c0bc3a` | `test_sampling_streaming_ppo_round18.py::test_repetition_penalty_drops_out_of_vocab_ids`            | repetition penalty drops out-of-vocab ids              |
+| `C-cca6e8a4` | `test_sampling_streaming_ppo_round18.py::test_streaming_dataset_rejects_negative_overlap`           | streaming dataset rejects a negative overlap           |
+| `C-8a3c7eb6` | `test_sampling_streaming_ppo_round18.py::test_ppo_learning_rates_must_be_positive_and_finite`       | PPO learning rates must be positive and finite         |
+| `C-af7efe6f` | `test_sampling_streaming_ppo_round18.py::test_ppo_temperature_must_be_finite_and_non_negative`      | PPO temperature must be finite and non-negative        |
+
 The 61 non-code fix commits and 4 non-code changelog bullets are excluded, not silently
 dropped: section 2 lists them and their reasons.
 
@@ -695,7 +707,7 @@ Round 15 added `batch-stop-decodes-whole-characters`: the `batch_generate` stop 
   unlinked, so the 542 total is an upper bound on distinct defects.
 - Rounds 2-14 selected cheap, CPU-only, pure-function/state-machine defects. The 119
   converted records are those where the fix commit's diff gives a small, portable mutation;
-  the remaining 327 example-guard records are fix commits whose trigger needs HTTP, IO,
+  the remaining 322 example-guard records are fix commits whose trigger needs HTTP, IO,
   distributed collectives or a real model forward. Every guard record is mapped to a test
   (property test or the guard's own regression test) and covered by the mutation matrix.
 - Root cause/impact for commit records are extracted from the commit body's first two

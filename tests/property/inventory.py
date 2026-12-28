@@ -245,6 +245,12 @@ MANUAL_PROPERTY_COVERAGE: dict[str, str] = {
     "C-6b799af3": "tests/property/test_lora_cal_dedup_round17.py::test_fp8_static_scale_is_the_running_max_across_batches",
     "C-6bbc35d3": "tests/property/test_lora_cal_dedup_round17.py::test_calibration_register_hooks_is_idempotent",
     "C-6e2ded5d": "tests/property/test_lora_cal_dedup_round17.py::test_hf_stream_skip_counts_survivors",
+    # Round 18
+    "C-8cf2e3e2": "tests/property/test_sampling_streaming_ppo_round18.py::test_negative_sampling_temperature_is_refused",
+    "C-c0c0bc3a": "tests/property/test_sampling_streaming_ppo_round18.py::test_repetition_penalty_drops_out_of_vocab_ids",
+    "C-cca6e8a4": "tests/property/test_sampling_streaming_ppo_round18.py::test_streaming_dataset_rejects_negative_overlap",
+    "C-8a3c7eb6": "tests/property/test_sampling_streaming_ppo_round18.py::test_ppo_learning_rates_must_be_positive_and_finite",
+    "C-af7efe6f": "tests/property/test_sampling_streaming_ppo_round18.py::test_ppo_temperature_must_be_finite_and_non_negative",
 }
 
 

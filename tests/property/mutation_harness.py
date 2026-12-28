@@ -1067,6 +1067,47 @@ CUSTOM_MUTATIONS: tuple[Mutation, ...] = (
             f"{PROPERTY_TESTS}/test_quant_hf_config_round13.py::test_the_published_dtype_falls_back_to_the_embedding_for_a_quantized_head",
         ),
     ),
+    # --- round 18: sampling temperature, out-of-vocab penalties, streaming
+    # overlap and PPO learning-rate / sampling knobs ---
+    Mutation(
+        "sampling-temperature-nonpositive",
+        "src/llm/generation/sampling.py",
+        '    if temperature <= 0:\n        raise ValueError(f"temperature must be > 0, got {temperature!r}")\n',
+        '    if False:\n        raise ValueError(f"temperature must be > 0, got {temperature!r}")\n',
+        (f"{PROPERTY_TESTS}/test_sampling_streaming_ppo_round18.py::test_negative_sampling_temperature_is_refused",),
+    ),
+    Mutation(
+        "repetition-penalty-valid-ids",
+        "src/llm/generation/sampling.py",
+        "    valid_ids = [tid for tid in token_ids if 0 <= tid < vocab_size]\n    if not valid_ids:\n        return logits",
+        "    valid_ids = list(token_ids)\n    if not valid_ids:\n        return logits",
+        (f"{PROPERTY_TESTS}/test_sampling_streaming_ppo_round18.py::test_repetition_penalty_drops_out_of_vocab_ids",),
+    ),
+    Mutation(
+        "streaming-overlap-nonnegative",
+        "src/llm/data/datasets/streaming.py",
+        '        if overlap < 0:\n            # silently treating a negative ``overlap`` as "no\n            # overlap" hides a config bug; TextDataset already rejects it.\n            raise ValueError("overlap must be a non-negative integer")',
+        '        if False:\n            raise ValueError("overlap must be a non-negative integer")',
+        (f"{PROPERTY_TESTS}/test_sampling_streaming_ppo_round18.py::test_streaming_dataset_rejects_negative_overlap",),
+    ),
+    Mutation(
+        "ppo-policy-lr-positive",
+        "src/llm/training/core/config.py",
+        "    policy_lr: float | None = Field(\n        None,\n        gt=0,\n        allow_inf_nan=False,",
+        "    policy_lr: float | None = Field(\n        None,",
+        (
+            f"{PROPERTY_TESTS}/test_sampling_streaming_ppo_round18.py::test_ppo_learning_rates_must_be_positive_and_finite",
+        ),
+    ),
+    Mutation(
+        "ppo-temperature-bounds",
+        "src/llm/training/core/config.py",
+        "    temperature: float = Field(\n        1.0,\n        ge=0,\n        allow_inf_nan=False,",
+        "    temperature: float = Field(\n        1.0,",
+        (
+            f"{PROPERTY_TESTS}/test_sampling_streaming_ppo_round18.py::test_ppo_temperature_must_be_finite_and_non_negative",
+        ),
+    ),
     # --- round 17: PPO batch size, LoRA disable, FP8 static scale, calibration
     # hooks and HF streaming skip ---
     Mutation(
