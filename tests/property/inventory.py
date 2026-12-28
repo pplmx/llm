@@ -335,6 +335,12 @@ MANUAL_PROPERTY_COVERAGE: dict[str, str] = {
     "C-74beb1cf": "tests/property/test_tokenizer_mla_data_eval_round32.py::test_synthetic_and_rejection_data_modules_reject_nonpositive_num_samples",
     "C-655fc466": "tests/property/test_tokenizer_mla_data_eval_round32.py::test_gptq_calibration_forwards_every_batch",
     "C-ae913eec": "tests/property/test_tokenizer_mla_data_eval_round32.py::test_lm_eval_loglikelihood_overlong_continuation_scores_within_window",
+    # Round 33
+    "C-1727b8eb": "tests/property/test_rlhf_ppo_round33.py::test_ppo_returns_stay_raw_when_advantages_are_normalized",
+    "C-9e986320": "tests/property/test_rlhf_ppo_round33.py::test_ppo_rollout_stops_at_eos_and_marks_not_truncated",
+    "C-7f1942c3": "tests/property/test_rlhf_ppo_round33.py::test_ppo_rollout_budget_capped_to_model_context",
+    "C-c5c1d424": "tests/property/test_rlhf_ppo_round33.py::test_ppo_old_log_probs_are_raw_policy_log_probs",
+    "C-f5b102bc": "tests/property/test_rlhf_ppo_round33.py::test_ppo_target_kl_breach_stops_all_epochs",
 }
 
 

@@ -1067,6 +1067,43 @@ CUSTOM_MUTATIONS: tuple[Mutation, ...] = (
             f"{PROPERTY_TESTS}/test_quant_hf_config_round13.py::test_the_published_dtype_falls_back_to_the_embedding_for_a_quantized_head",
         ),
     ),
+    # --- round 33: PPO raw returns, EOS stop, context budget, raw log probs
+    # and target_kl early stopping ---
+    Mutation(
+        "ppo-returns-raw-before-normalization",
+        "src/llm/training/rlhf/rollout_buffer.py",
+        "                sample.returns = advantages.clone() + values",
+        "                sample.returns = None  # mutated: defer returns until after normalization",
+        (f"{PROPERTY_TESTS}/test_rlhf_ppo_round33.py::test_ppo_returns_stay_raw_when_advantages_are_normalized",),
+    ),
+    Mutation(
+        "ppo-rollout-eos-token-id",
+        "src/llm/training/rlhf/ppo_trainer.py",
+        '        eos_id = getattr(self.tokenizer, "eos_token_id", None)',
+        '        eos_id = getattr(self.tokenizer, "eos_id", None)',
+        (f"{PROPERTY_TESTS}/test_rlhf_ppo_round33.py::test_ppo_rollout_stops_at_eos_and_marks_not_truncated",),
+    ),
+    Mutation(
+        "ppo-rollout-context-budget",
+        "src/llm/training/rlhf/ppo_trainer.py",
+        '                    capacity = int(model_max_seq_len) - int(prompt_ids.numel())\n                    if capacity <= 0:\n                        raise ValueError(\n                            f"prompt of {prompt_ids.numel()} tokens already reaches the "\n                            f"model\'s max_seq_len={model_max_seq_len}; there is no room "\n                            f"to generate a response. Shorten the prompt or raise "\n                            f"max_seq_len."\n                        )\n                    budget = min(budget, capacity)',
+        '                    capacity = int(model_max_seq_len) - int(prompt_ids.numel())\n                    if capacity <= 0:\n                        raise ValueError("no room")\n                    budget = budget',
+        (f"{PROPERTY_TESTS}/test_rlhf_ppo_round33.py::test_ppo_rollout_budget_capped_to_model_context",),
+    ),
+    Mutation(
+        "ppo-raw-old-log-probs",
+        "src/llm/training/rlhf/ppo_trainer.py",
+        "                    log_prob = functional.log_softmax(next_token_logits, dim=-1)[next_token]",
+        "                    log_prob = functional.log_softmax(next_token_logits / self.config.temperature, dim=-1)[next_token]",
+        (f"{PROPERTY_TESTS}/test_rlhf_ppo_round33.py::test_ppo_old_log_probs_are_raw_policy_log_probs",),
+    ),
+    Mutation(
+        "ppo-target-kl-all-epochs",
+        "src/llm/training/rlhf/ppo_trainer.py",
+        "        kl_breached = False\n        for _epoch in range(self.config.ppo_epochs):\n            if kl_breached:\n                break\n            for batch in self.buffer.get_batches(",
+        "        kl_breached = False\n        for _epoch in range(self.config.ppo_epochs):\n            for batch in self.buffer.get_batches(",
+        (f"{PROPERTY_TESTS}/test_rlhf_ppo_round33.py::test_ppo_target_kl_breach_stops_all_epochs",),
+    ),
     # --- round 32: HFTokenizer vocab width, MLA norm ownership, synthetic
     # data num_samples guards, GPTQ calibration batches and lm_eval windows ---
     Mutation(
