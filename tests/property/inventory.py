@@ -395,6 +395,12 @@ MANUAL_PROPERTY_COVERAGE: dict[str, str] = {
     "C-38e58f26": "tests/property/test_publish_multimodal_f1_round42.py::test_multimodal_val_dataloader_serves_validation_split",
     "C-20071f2f": "tests/property/test_publish_multimodal_f1_round42.py::test_multimodal_embed_dim_reaches_fusion_projection",
     "C-8255be5e": "tests/property/test_publish_multimodal_f1_round42.py::test_f1_metric_names_eval_extra_when_sklearn_missing",
+    # Round 43
+    "C-d1edc63f": "tests/property/test_runtime_checkpoint_data_round43.py::test_plugin_loader_isolates_broken_plugins",
+    "C-df46eabd": "tests/property/test_runtime_checkpoint_data_round43.py::test_builtins_bootstrap_cold_start_race_is_safe",
+    "C-c52ef51e": "tests/property/test_runtime_checkpoint_data_round43.py::test_init_dvc_degrades_when_dvc_unavailable",
+    "C-469fcf5d": "tests/property/test_runtime_checkpoint_data_round43.py::test_resume_rejects_mismatched_model_config",
+    "C-9d894624": "tests/property/test_runtime_checkpoint_data_round43.py::test_resume_structural_mismatch_raises_not_scratch",
 }
 
 

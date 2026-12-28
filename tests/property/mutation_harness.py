@@ -1067,6 +1067,45 @@ CUSTOM_MUTATIONS: tuple[Mutation, ...] = (
             f"{PROPERTY_TESTS}/test_quant_hf_config_round13.py::test_the_published_dtype_falls_back_to_the_embedding_for_a_quantized_head",
         ),
     ),
+    # --- round 43: plugin failure isolation, builtins bootstrap lock,
+    # DVC graceful degradation and checkpoint config/structural mismatch ---
+    Mutation(
+        "plugins-isolate-broken-import",
+        "src/llm/runtime/plugins.py",
+        "    try:\n        return ep.load()\n    except Exception as exc:  # noqa: BLE001 - one bad plugin must not block others\n        logger.error(\n            \"Failed to load plugin entry point '%s' in group '%s': %s: %s\",\n            name,\n            group,\n            type(exc).__name__,\n            exc,\n        )\n        return None",
+        "    return ep.load()",
+        (f"{PROPERTY_TESTS}/test_runtime_checkpoint_data_round43.py::test_plugin_loader_isolates_broken_plugins",),
+    ),
+    Mutation(
+        "bootstrap-double-checked-lock",
+        "src/llm/runtime/bootstrap.py",
+        '    with _registration_lock:\n        if _builtins_registered:\n            return\n\n        load_entry_point_registry("llm.models", MODEL_REGISTRY)',
+        '    if True:\n        load_entry_point_registry("llm.models", MODEL_REGISTRY)',
+        (f"{PROPERTY_TESTS}/test_runtime_checkpoint_data_round43.py::test_builtins_bootstrap_cold_start_race_is_safe",),
+    ),
+    Mutation(
+        "dvc-init-no-op-degrade",
+        "src/llm/data/dvc.py",
+        '    if not DVC_AVAILABLE:\n        # Same no-op+warning degradation as dvc_add / dvc_pull (\n        # ): previously init_dvc shelled out anyway and\n        # raised FileNotFoundError when the dvc CLI was absent.\n        logger.warning(\n            "init_dvc(%s) skipped: DVC is not installed. Install with `uv sync --extra dvc` to enable data versioning.",\n            repo_root,\n        )\n        return False',
+        "    pass",
+        (f"{PROPERTY_TESTS}/test_runtime_checkpoint_data_round43.py::test_init_dvc_degrades_when_dvc_unavailable",),
+    ),
+    Mutation(
+        "checkpoint-reject-model-config-mismatch",
+        "src/llm/checkpoint/manager.py",
+        '        if expected_model_config and payload.get("model_config"):\n            mismatches = _model_config_mismatches(expected_model_config, payload["model_config"])\n            if mismatches:\n                raise ValueError(\n                    f"Checkpoint at {ckp_path} was saved with a different model/schedule "\n                    f"configuration: {\', \'.join(f\'{k} (ckpt {v[0]}, now {v[1]})\' for k, v in mismatches.items())}. "\n                    "Refusing to silently resume with mismatched weights — fix the config or "\n                    "point resume_from_checkpoint at a compatible checkpoint."\n                )',
+        '        if False:\n            raise ValueError("mismatch")',
+        (f"{PROPERTY_TESTS}/test_runtime_checkpoint_data_round43.py::test_resume_rejects_mismatched_model_config",),
+    ),
+    Mutation(
+        "checkpoint-raise-structural-mismatch",
+        "src/llm/checkpoint/manager.py",
+        '            if isinstance(e, RuntimeError) and any(\n                marker in message\n                for marker in ("size mismatch", "unexpected key", "missing key", "too many dimensions")\n            ):\n                raise RuntimeError(\n                    f"Checkpoint at {ckp_path} does not match the current model architecture "\n                    f"(state_dict mismatch: {message.splitlines()[0]}). Refusing to silently "\n                    "restart from scratch — fix the model config or point resume_from_checkpoint "\n                    "at a compatible checkpoint."\n                ) from e',
+        '            if False:\n                raise RuntimeError("architecture mismatch") from e',
+        (
+            f"{PROPERTY_TESTS}/test_runtime_checkpoint_data_round43.py::test_resume_structural_mismatch_raises_not_scratch",
+        ),
+    ),
     # --- round 42: strict publish mapping, multimodal disjoint val split,
     # fusion embed_dim and F1 sklearn install hint ---
     Mutation(
