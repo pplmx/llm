@@ -382,7 +382,8 @@ def speculative_generate(
         draft_ids = list(generated_ids)
         draft_tokens: list[int] = []
         draft.eval()
-        for _ in range(gamma):
+        remaining = max_new_tokens - (len(generated_ids) - len(prompt_ids))
+        for _ in range(min(gamma, remaining)):
             ctx = torch.tensor([draft_ids], dtype=torch.long, device=device)
             draft_out = draft(ctx, use_cache=False)
             logits = draft_out[0] if isinstance(draft_out, tuple) else draft_out
