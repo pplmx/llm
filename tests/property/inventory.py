@@ -275,6 +275,12 @@ MANUAL_PROPERTY_COVERAGE: dict[str, str] = {
     "C-3356de59": "tests/property/test_alibi_attn_ppo_eval_round22.py::test_attention_backends_derive_has_past_from_start_pos",
     "C-0458e4d1": "tests/property/test_alibi_attn_ppo_eval_round22.py::test_ppo_gamma_and_gae_lambda_are_bounded",
     "C-219fa823": "tests/property/test_alibi_attn_ppo_eval_round22.py::test_lm_task_empty_corpus_predicts_empty_and_reports_inf",
+    # Round 23
+    "C-23322dbd": "tests/property/test_ppo_weights_ptq_gptq_round23.py::test_ppo_clip_epsilon_must_be_positive_and_finite",
+    "C-297589ee": "tests/property/test_ppo_weights_ptq_gptq_round23.py::test_ppo_target_kl_must_be_positive_and_finite",
+    "C-32de31f3": "tests/property/test_ppo_weights_ptq_gptq_round23.py::test_simple_ptq_rejects_a_non_8_bit_config",
+    "C-1c1da0ef": "tests/property/test_ppo_weights_ptq_gptq_round23.py::test_gptq_layer_forward_rejects_asymmetric",
+    "C-f1c35508": "tests/property/test_ppo_weights_ptq_gptq_round23.py::test_gptq_act_order_scales_reconstruct_weights",
 }
 
 

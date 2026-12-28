@@ -1067,6 +1067,52 @@ CUSTOM_MUTATIONS: tuple[Mutation, ...] = (
             f"{PROPERTY_TESTS}/test_quant_hf_config_round13.py::test_the_published_dtype_falls_back_to_the_embedding_for_a_quantized_head",
         ),
     ),
+    # --- round 23: PPO objective/loop bounds, simple-PTQ bits and GPTQ
+    # asymmetric forward / act-order scales ---
+    Mutation(
+        "ppo-clip-epsilon-positive",
+        "src/llm/training/core/config.py",
+        "    clip_epsilon: float = Field(\n        0.2,\n        gt=0,\n        allow_inf_nan=False,",
+        "    clip_epsilon: float = Field(\n        0.2,",
+        (f"{PROPERTY_TESTS}/test_ppo_weights_ptq_gptq_round23.py::test_ppo_clip_epsilon_must_be_positive_and_finite",),
+    ),
+    Mutation(
+        "ppo-objective-weights-nonnegative",
+        "src/llm/training/core/config.py",
+        "    kl_coef: float = Field(\n        0.1,\n        ge=0,\n        allow_inf_nan=False,",
+        "    kl_coef: float = Field(\n        0.1,",
+        (
+            f"{PROPERTY_TESTS}/test_ppo_weights_ptq_gptq_round23.py::test_ppo_objective_weights_must_be_non_negative_and_finite",
+        ),
+    ),
+    Mutation(
+        "ppo-target-kl-positive",
+        "src/llm/training/core/config.py",
+        "    target_kl: float | None = Field(\n        None,\n        gt=0,\n        allow_inf_nan=False,",
+        "    target_kl: float | None = Field(\n        None,",
+        (f"{PROPERTY_TESTS}/test_ppo_weights_ptq_gptq_round23.py::test_ppo_target_kl_must_be_positive_and_finite",),
+    ),
+    Mutation(
+        "ptq-bits8-only",
+        "src/llm/quantization/ptq.py",
+        '        if config.bits != 8:\n            # The simple-PTQ layer stores weights in an int8 buffer. A\n            # ``bits=4`` config quantized to a 4-bit *range* but persisted\n            # them as full int8 values — no packing, no memory saving, while\n            # still advertising a 4-bit model. Real 4-bit\n            # packing lives in the GPTQ/AWQ layers; fail fast instead of\n            # silently storing 8-bit weights behind a 4-bit claim.\n            raise NotImplementedError(\n                f"Simple-PTQ only supports bits=8 (got bits={config.bits}). "\n                "4-bit simple-PTQ would store the 4-bit grid as int8 with no "\n                "memory saving; use the GPTQ or AWQ path "\n                "(llm.quantization.gptq / llm.quantization.awq) for packed 4-bit."\n            )',
+        '        if False:\n            raise NotImplementedError("Simple-PTQ only supports bits=8")',
+        (f"{PROPERTY_TESTS}/test_ppo_weights_ptq_gptq_round23.py::test_simple_ptq_rejects_a_non_8_bit_config",),
+    ),
+    Mutation(
+        "gptq-forward-rejects-asymmetric",
+        "src/llm/quantization/_gptq_layer.py",
+        '        if not self.sym:\n            raise NotImplementedError("Asymmetric GPTQ forward is not yet implemented. Construct with sym=True.")',
+        '        if False:\n            raise NotImplementedError("Asymmetric GPTQ forward is not yet implemented. Construct with sym=True.")',
+        (f"{PROPERTY_TESTS}/test_ppo_weights_ptq_gptq_round23.py::test_gptq_layer_forward_rejects_asymmetric",),
+    ),
+    Mutation(
+        "gptq-act-order-scales-aligned",
+        "src/llm/quantization/gptq.py",
+        "                scales = scales[:, invperm // gs]  # [out_f, in_f] per-column",
+        "                pass",
+        (f"{PROPERTY_TESTS}/test_ppo_weights_ptq_gptq_round23.py::test_gptq_act_order_scales_reconstruct_weights",),
+    ),
     # --- round 22: ALiBi slopes, causal prefill derivation, PPO GAE bounds and
     # empty eval corpus ---
     Mutation(
