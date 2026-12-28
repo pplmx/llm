@@ -311,6 +311,12 @@ MANUAL_PROPERTY_COVERAGE: dict[str, str] = {
     "C-2abb7989": "tests/property/test_attn_mask_rope_bpe_round28.py::test_sdpa_causal_prefix_shift_keeps_real_context_visible",
     "C-a0276434": "tests/property/test_attn_mask_rope_bpe_round28.py::test_sdpa_causal_merges_per_sample_bool_mask",
     "C-8fa213ce": "tests/property/test_attn_mask_rope_bpe_round28.py::test_sdpa_sliding_window_decode_uses_absolute_query_position",
+    # Round 29
+    "C-5ba0acfb": "tests/property/test_sampling_mask_tokenizers_round29.py::test_sampling_probs_widens_half_precision_logits",
+    "C-4e1dbaa6": "tests/property/test_sampling_mask_tokenizers_round29.py::test_sdpa_complex_path_honors_float_additive_mask",
+    "C-4f77c3d2": "tests/property/test_sampling_mask_tokenizers_round29.py::test_tokens_to_spectrogram_empty_raises_value_error",
+    "C-42cfb242": "tests/property/test_sampling_mask_tokenizers_round29.py::test_simple_tokenizer_registers_declared_eos_bos",
+    "C-f4c6e285": "tests/property/test_sampling_mask_tokenizers_round29.py::test_bpe_unk_token_id_exposes_pad_alias_only_when_pad_missing",
 }
 
 

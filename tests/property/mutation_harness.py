@@ -1067,6 +1067,60 @@ CUSTOM_MUTATIONS: tuple[Mutation, ...] = (
             f"{PROPERTY_TESTS}/test_quant_hf_config_round13.py::test_the_published_dtype_falls_back_to_the_embedding_for_a_quantized_head",
         ),
     ),
+    # --- round 29: float32 sampling probs, sdpa non-bool masks, empty ASR
+    # tokens, SimpleCharacterTokenizer EOS/BOS and BPE unk introspection ---
+    Mutation(
+        "sampling-probs-float32",
+        "src/llm/generation/sampling.py",
+        "    next_logits = logits.float() / temperature",
+        "    next_logits = logits / temperature",
+        (
+            f"{PROPERTY_TESTS}/test_sampling_mask_tokenizers_round29.py::test_sampling_probs_widens_half_precision_logits",
+        ),
+    ),
+    Mutation(
+        "sdpa-float-mask-complex-path",
+        "src/llm/core/attn/sdpa.py",
+        "            elif attn_mask.dtype.is_floating_point:\n                # Float additive mask (0 = keep, -inf = mask out, Torch SDPA\n                # convention). It cannot be merged with the boolean\n                # ``full_mask`` via ``|`` — additive and boolean masks are\n                # different spaces. Convert the boolean part to an additive\n                # mask (0 / -inf) and sum them, so the caller's additive mask\n                # is NOT silently dropped on the window / causal+mask path\n                # .\n                bool_part = full_mask\n                # Normalize the float mask's shape to a key-additive layout\n                # ([B, 1, 1, S_k]) so it plays well with the rank-2\n                # causal/window ``full_mask``. reward_task / reward tests\n                # pass a plain ``[B, S]`` float mask.\n                float_mask = attn_mask\n                if float_mask.ndim == 2:\n                    float_mask = float_mask.unsqueeze(1).unsqueeze(1)\n                if bool_part is not None:\n                    additive_base = torch.where(\n                        bool_part,\n                        torch.tensor(float(\"-inf\"), device=query.device, dtype=float_mask.dtype),\n                        torch.zeros((), device=query.device, dtype=float_mask.dtype),\n                    )\n                    full_mask = additive_base + float_mask\n                else:\n                    full_mask = float_mask",
+        "            elif attn_mask.dtype.is_floating_point:\n                pass",
+        (
+            f"{PROPERTY_TESTS}/test_sampling_mask_tokenizers_round29.py::test_sdpa_complex_path_honors_float_additive_mask",
+        ),
+    ),
+    Mutation(
+        "sdpa-long-mask-complex-path",
+        "src/llm/core/attn/sdpa.py",
+        "                mask_out = attn_mask == 0\n                if mask_out.ndim == 2:\n                    mask_out = mask_out.unsqueeze(1).unsqueeze(1)\n                elif mask_out.ndim == 3:\n                    mask_out = mask_out.unsqueeze(1)\n                full_mask = mask_out if full_mask is None else (full_mask | mask_out)",
+        "                pass",
+        (f"{PROPERTY_TESTS}/test_sampling_mask_tokenizers_round29.py::test_sdpa_complex_path_honors_long_01_mask",),
+    ),
+    Mutation(
+        "asr-empty-tokens-value-error",
+        "src/llm/multimodal/asr.py",
+        '    if tokens.numel() == 0:\n        # Separate branch: the range message below calls .min()/.max(), which\n        # raise RuntimeError on an empty tensor. The guard fired but the\n        # diagnostic crashed, so the caller saw\n        # "min(): Expected reduction dim to be specified for input.numel() == 0"\n        # (a torch error about reduction dims) instead of the intended\n        # "tokens must be non-empty".\n        raise ValueError("tokens must be non-empty")\n',
+        "",
+        (
+            f"{PROPERTY_TESTS}/test_sampling_mask_tokenizers_round29.py::test_tokens_to_spectrogram_empty_raises_value_error",
+        ),
+    ),
+    Mutation(
+        "simple-tokenizer-eos-bos-registration",
+        "src/llm/tokenization/simple_tokenizer.py",
+        '        self._bos_token_id: int | None = None\n        self._eos_token_id: int | None = None\n        for marker, attr in ((self.eos_char, "_eos_token_id"), (self.bos_char, "_bos_token_id")):\n            if marker in corpus and marker not in self.stoi:\n                special_id = self.vocab_size\n                self.stoi[marker] = special_id\n                self.itos[special_id] = marker\n                self.chars.append(marker)\n                self.vocab_size += 1\n                setattr(self, attr, special_id)',
+        "        self._bos_token_id: int | None = None\n        self._eos_token_id: int | None = None",
+        (
+            f"{PROPERTY_TESTS}/test_sampling_mask_tokenizers_round29.py::test_simple_tokenizer_registers_declared_eos_bos",
+        ),
+    ),
+    Mutation(
+        "bpe-unk-token-id-property",
+        "src/llm/tokenization/bpe_tokenizer.py",
+        "    @property\n    def unk_token_id(self) -> int | None:",
+        "    @property\n    def _hidden_unk_token_id(self) -> int | None:",
+        (
+            f"{PROPERTY_TESTS}/test_sampling_mask_tokenizers_round29.py::test_bpe_unk_token_id_exposes_pad_alias_only_when_pad_missing",
+        ),
+    ),
     # --- round 28: TransformerBlock shared norm instance, BPE pad fallback,
     # prefix-shifted causal sdpa, rank-4 bool mask merge and absolute window ---
     Mutation(
