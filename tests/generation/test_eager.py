@@ -1565,3 +1565,65 @@ def test_eos_in_the_middle_of_a_character_flushes_the_held_bytes(byte_level_toke
     # Everything emitted so far must be the incomplete character, never the EOS
     # token's own text.
     assert streamed == "\ufffd" or streamed.startswith("中"), f"unexpected output: {streamed!r}"
+
+
+def _batch_forced_ids(model, tokenizer, ids, **kwargs):
+    """Run ``batch_generate`` but force it to emit ``ids``, one per step."""
+    import llm.generation.eager as eager_module
+
+    forced = iter(ids)
+    original = eager_module.sample_next_token
+    eager_module.sample_next_token = lambda *a, **k: next(forced)
+    try:
+        return eager_module.batch_generate(
+            model,
+            tokenizer,
+            ["x"],
+            max_new_tokens=len(ids),
+            temperature=0.0,
+            **kwargs,
+        )
+    finally:
+        eager_module.sample_next_token = original
+
+
+def test_batch_generate_assembles_split_multibyte_text_with_a_stop(byte_level_tokenizer):
+    """A stop configured but not hit must not corrupt split multi-byte text.
+
+    The stop-finalisation loop decoded one token at a time, so ``中`` became
+    ``\ufffd\ufffd\ufffd`` whenever any stop string was supplied. Compare the
+    stop and no-stop paths directly: both must decode the ids the same way.
+    """
+    ids = byte_level_tokenizer.encode("中文")
+    assert len(ids) > 2, f"the fixture stopped splitting the text: {ids}"
+    model = DecoderModel(
+        vocab_size=byte_level_tokenizer.vocab_size,
+        hidden_size=16,
+        num_layers=1,
+        num_heads=2,
+        max_seq_len=32,
+        device="cpu",
+    )
+
+    with_stop = _batch_forced_ids(model, byte_level_tokenizer, ids, stop="ZZZ", use_cache=False)
+    without_stop = _batch_forced_ids(model, byte_level_tokenizer, ids, use_cache=False)
+
+    assert with_stop == without_stop == ["x中文"]
+
+
+def test_batch_generate_matches_a_multibyte_stop(byte_level_tokenizer):
+    """A stop string split across tokens must still match in ``batch_generate``."""
+    ids = byte_level_tokenizer.encode("中文")
+    assert len(ids) > 2, f"the fixture stopped splitting the text: {ids}"
+    model = DecoderModel(
+        vocab_size=byte_level_tokenizer.vocab_size,
+        hidden_size=16,
+        num_layers=1,
+        num_heads=2,
+        max_seq_len=32,
+        device="cpu",
+    )
+
+    result = _batch_forced_ids(model, byte_level_tokenizer, ids, stop="中", use_cache=False)
+
+    assert result == ["x"]

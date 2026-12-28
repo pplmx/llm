@@ -34,7 +34,7 @@ O(tokens × top_k) 次 device→host 同步。消除它以后，8192 tokens 单�
 
 分类来自 `tests/property/inventory.py` 的机械规则：
 
-- **property-testable（163）**：有 Hypothesis 性质测试，且尽可能经过 mutation 验证；
+- **property-testable（165）**：有 Hypothesis 性质测试，且尽可能经过 mutation 验证；
 - **example-guard（340）**：已有行为/回归测试，但缺陷依赖 HTTP、真实 IO、线程时序或一次性
   工具流程，难以写成便宜且确定的性质；
 - **unclassified（31）**：没有定位到测试的 src 修复；报告逐条列明，未伪装成已覆盖。

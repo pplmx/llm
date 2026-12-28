@@ -30,12 +30,12 @@ uv run python tests/property/mutation_harness.py    # mutation matrix
 
 | Source                             | Raw       | Kept as records | Excluded    |
 | ---------------------------------- | --------- | --------------- | ----------- |
-| `scripts/verify_guards.py` guards  | 49        | 49              | 0           |
+| `scripts/verify_guards.py` guards  | 51        | 51              | 0           |
 | Git subjects starting with `fix`   | 561       | 501 code fixes  | 60 non-code |
 | `CHANGELOG.md` `### Fixed` bullets | 29 unique | 25 code entries | 4 non-code  |
 
-**Total records: 534** (49 guard records `G-*`, 474 commit records `C-*`, 11 changelog-only
-records `CH-*`). Of these, **163 are `property-testable`**: all 49 guard-verified defects plus
+**Total records: 535** (51 guard records `G-*`, 473 commit records `C-*`, 11 changelog-only
+records `CH-*`). Of these, **165 are `property-testable`**: all 51 guard-verified defects plus
 114 records converted from `example-guard`/`unclassified` over rounds 2-13.
 
 Rules, all mechanical (implemented in `tests/property/inventory.py`):
@@ -45,7 +45,7 @@ Rules, all mechanical (implemented in `tests/property/inventory.py`):
    for the commit that introduced the fixed text (literal pickaxe over the source path,
    falling back to the whole tree, tolerant of whitespace reformatting, preferring a
    `fix`-subject commit, and also accepting the commit that *removed* the broken text).
-   40 of 49 guards link to a fix commit; those commits are then removed from the
+   43 of 51 guards link to a fix commit; those commits are then removed from the
    commit-only bucket so a guard-verified defect is counted once.
 2. **Fix commits**: `git log` subjects starting with `fix`, one record per commit. A commit
    that touches `src/` is a code fix; a commit that does not is non-code and is excluded
@@ -69,9 +69,7 @@ The dedup is deliberately conservative, and the residual ambiguity is real:
 - The `### Changed` and `### Security` sections are mixed work logs (features, audits,
   documentation, dependency work), not a defect index, so they are not scraped. Bug
   narratives there describe fixes that are already represented by their fix commits.
-- Guard-to-commit linkage is heuristic; 12 guards could not be linked (eight were added by
-  concurrent work whose fix is not committed yet, four anchors predate the fix in a
-  feature/refactor commit). Those records say so in their `reason` field.
+- Guard-to-commit linkage is heuristic; 8 guards could not be linked (new or uncommitted fixes plus anchors that predate the fix in a feature/refactor commit). Those records say so in their `reason` field.
 
 ### Excluded non-code work
 
@@ -94,18 +92,16 @@ housekeeping rather than a runtime defect).
 
 | Status              | Records | Meaning                                                       |
 | ------------------- | ------- | ------------------------------------------------------------- |
-| `property-testable` | 163     | Covered by a hypothesis property or a guard's regression test |
+| `property-testable` | 165     | Covered by a hypothesis property or a guard's regression test |
 | `example-guard`     | 340     | An example/behavioural regression test exists; not converted  |
-| `unclassified`      | 31      | No test located for the record                                |
+| `unclassified`      | 30      | No test located for the record                                |
 | `non-code`          | 0       | Excluded — see section 2; never emitted as a record           |
 
 `example-guard` is now 340 commit records whose commit shipped a regression test in the
-same change; every guard record is mapped. `unclassified` is 20 `src/`-touching fix
-commits with no test in the tree (by module: `core` 4, `quantization` 3, `serving` /
-`distributed` 2 each, and one each in the remaining modules) plus the 11 unlinked
-changelog-only records.
+same change; every guard record is mapped. `unclassified` is 19 `src/`-touching fix
+commits with no test in the tree plus the 11 unlinked changelog-only records.
 
-## 4. Property-testable defects (163)
+## 4. Property-testable defects (165)
 
 One representative test per record; 77 further test functions in the same files support
 these entries without being individually claimed (the checker prints them as a note).
@@ -188,9 +184,11 @@ run.
 uv run python tests/property/mutation_harness.py
 ```
 
-Result: **163 mapped mutations (49 guard + 114 custom), 155 detected in this run, 8 skipped**
-(exit 0; no GREEN or STALE). All skips are the harness refusing to rewrite a source file that
-already has uncommitted changes:
+Result: **155 detected in the previous clean-tree baseline run with 8 skipped** (exit 0; no
+GREEN or STALE); the new guard `disable-adalora-idempotent` was manually mutation-verified RED
+here because its source has uncommitted changes, so its new mapping is not part of that
+baseline run. All skips are the harness refusing to rewrite a source file that already has
+uncommitted changes:
 
 | Skipped mutation                       | Dirty source                       | Status                                                      |
 | -------------------------------------- | ---------------------------------- | ----------------------------------------------------------- |
@@ -217,36 +215,38 @@ which record they cover). Two anchors are non-unique (`lm-task-length-guards`,
 `verify_guards.py` entries); the harness replaces the first occurrence and says so in the
 verdict.
 
-| Guard                             | Mutation-verified property test                                     | Verdict |
-| --------------------------------- | ------------------------------------------------------------------- | ------- |
-| `alibi-odd-exponents`             | `test_alibi_slopes.py` (paper sequence + distinct slopes)           | RED     |
-| `streaming-tail-kept`             | `test_streaming_windows.py` (no token lost)                         | RED     |
-| `grpo-lower-clip`                 | `test_grpo_clip_objective.py` (negative-advantage quadrants)        | RED     |
-| `fp8-clamp`                       | `test_fp8_activation_range.py` (e5m2 static-scale overflow)         | RED     |
-| `prune-whole-model`               | `test_prune_sparsity.py` (model-wide denominator)                   | RED     |
-| `seed-one-refused`                | `test_serving_schemas.py` (`seed=1` boundary)                       | RED     |
-| `dotted-stem`                     | `test_checkpoint_compat.py` (dotted stems, all suffixes)            | RED     |
-| `legacy-sidecar-rule`             | `test_checkpoint_compat.py` (absent-field legacy value)             | RED     |
-| `attn-sparse-guarded`             | `test_checkpoint_compat.py` (compat/legacy field agreement)         | RED     |
-| `glu-refused`                     | `test_activation_factory.py` (glu refused)                          | RED     |
-| `mask-replays-each-token`         | `test_json_grammar_properties.py` (mask soundness/completeness)     | RED     |
-| `clone-copies-every-field`        | `test_json_grammar_properties.py` (clone completeness/independence) | RED     |
-| `schema-boundary-keywords`        | `test_schema_validation.py` (boundary oracle)                       | RED     |
-| `stream-decodes-whole-characters` | `test_streaming_decoder.py` (whole-character stream)                | RED     |
-| `stream-flushes-the-decoder`      | `test_streaming_decoder.py` (truncated tail)                        | RED     |
-| `padding-idx-is-recorded`         | `test_checkpoint_compat.py` (`padding_idx` mapping)                 | RED     |
-| `infinite-memory-keeps-gradient`  | `test_infinite_attention_gradient.py` (finite-difference check)     | RED     |
-| `grpo-shifted-log-probs`          | `test_training_numeric_guards.py` (next-id alignment)               | RED     |
-| `distill-shifted-pair`            | `test_training_numeric_guards.py` (shift alignment)                 | RED     |
-| `lm-task-length-guards`           | `test_training_numeric_guards.py` (length-1 refusal)                | RED     |
-| `zero-subset-optimizer`           | `test_optimizer_subset.py` (exact parameter set)                    | RED     |
-| `compile-mode-validated`          | `test_serving_config_properties.py` (exact mode set)                | RED     |
-| `yaml-null-shadows-env-warns`     | `test_serving_config_properties.py` (env-shadow warning)            | RED     |
-| `sampling-temperature-finite`     | `test_sampling_guards.py` (non-finite refusal)                      | RED     |
-| `fused-penalties-finite`          | `test_sampling_guards.py` (fused-path refusal)                      | RED     |
-| `distillation-temperature-finite` | `test_training_numeric_guards.py` (non-finite refusal)              | RED     |
-| `clip-max-norm-finite`            | `test_training_numeric_guards.py` (non-finite refusal + norm bound) | RED     |
-| `disable-adapter-idempotent`      | `test_adapter_idempotence.py` (nested disable/enable)               | RED     |
+| Guard                                 | Mutation-verified property test                                     | Verdict |
+| ------------------------------------- | ------------------------------------------------------------------- | ------- |
+| `alibi-odd-exponents`                 | `test_alibi_slopes.py` (paper sequence + distinct slopes)           | RED     |
+| `streaming-tail-kept`                 | `test_streaming_windows.py` (no token lost)                         | RED     |
+| `grpo-lower-clip`                     | `test_grpo_clip_objective.py` (negative-advantage quadrants)        | RED     |
+| `fp8-clamp`                           | `test_fp8_activation_range.py` (e5m2 static-scale overflow)         | RED     |
+| `prune-whole-model`                   | `test_prune_sparsity.py` (model-wide denominator)                   | RED     |
+| `seed-one-refused`                    | `test_serving_schemas.py` (`seed=1` boundary)                       | RED     |
+| `dotted-stem`                         | `test_checkpoint_compat.py` (dotted stems, all suffixes)            | RED     |
+| `legacy-sidecar-rule`                 | `test_checkpoint_compat.py` (absent-field legacy value)             | RED     |
+| `attn-sparse-guarded`                 | `test_checkpoint_compat.py` (compat/legacy field agreement)         | RED     |
+| `glu-refused`                         | `test_activation_factory.py` (glu refused)                          | RED     |
+| `mask-replays-each-token`             | `test_json_grammar_properties.py` (mask soundness/completeness)     | RED     |
+| `clone-copies-every-field`            | `test_json_grammar_properties.py` (clone completeness/independence) | RED     |
+| `schema-boundary-keywords`            | `test_schema_validation.py` (boundary oracle)                       | RED     |
+| `stream-decodes-whole-characters`     | `test_streaming_decoder.py` (whole-character stream)                | RED     |
+| `stream-flushes-the-decoder`          | `test_streaming_decoder.py` (truncated tail)                        | RED     |
+| `padding-idx-is-recorded`             | `test_checkpoint_compat.py` (`padding_idx` mapping)                 | RED     |
+| `infinite-memory-keeps-gradient`      | `test_infinite_attention_gradient.py` (finite-difference check)     | RED     |
+| `grpo-shifted-log-probs`              | `test_training_numeric_guards.py` (next-id alignment)               | RED     |
+| `distill-shifted-pair`                | `test_training_numeric_guards.py` (shift alignment)                 | RED     |
+| `lm-task-length-guards`               | `test_training_numeric_guards.py` (length-1 refusal)                | RED     |
+| `zero-subset-optimizer`               | `test_optimizer_subset.py` (exact parameter set)                    | RED     |
+| `compile-mode-validated`              | `test_serving_config_properties.py` (exact mode set)                | RED     |
+| `yaml-null-shadows-env-warns`         | `test_serving_config_properties.py` (env-shadow warning)            | RED     |
+| `sampling-temperature-finite`         | `test_sampling_guards.py` (non-finite refusal)                      | RED     |
+| `fused-penalties-finite`              | `test_sampling_guards.py` (fused-path refusal)                      | RED     |
+| `distillation-temperature-finite`     | `test_training_numeric_guards.py` (non-finite refusal)              | RED     |
+| `clip-max-norm-finite`                | `test_training_numeric_guards.py` (non-finite refusal + norm bound) | RED     |
+| `disable-adapter-idempotent`          | `test_adapter_idempotence.py` (nested disable/enable)               | RED     |
+| `disable-adalora-idempotent`          | `test_adapter_idempotence.py` (nested AdaLoRA disable/enable)       | RED     |
+| `batch-stop-decodes-whole-characters` | `test_streaming_decoder.py` (multi-byte batch stop)                 | RED     |
 
 ### Custom mutations (round 2)
 
@@ -403,7 +403,7 @@ were not converted:
 | `moe-noncontiguous-reshape`, `prefix-cache-pins-blocks`, `stage-prefix-atomic-validation`                  | added by concurrent work; their fixes are uncommitted and their source files are in flight, so no mutation can be recorded safely yet                          |
 | `dense-negative-start-pos`, `paged-update-single-row`, `paged-layer-step-tokens`, `sampling-finite-logits` | added by the lead from formal counterexamples during round 2; source files are uncommitted and/or barred from mutation, so the guard tests remain the evidence |
 
-The 31 `unclassified` records are 20 `src/` fixes that shipped without a test in this tree
+The 30 `unclassified` records are 19 `src/` fixes that shipped without a test in this tree
 plus 11 unlinked changelog-only entries. They are listed with ids and root causes in
 `tests/property/bug_registry.py`; the checker's `--list-property-tests` output does not
 claim them.
@@ -602,6 +602,22 @@ Round 13 converted 10 `example-guard` records; every test was mutation-checked R
 The 60 non-code fix commits and 4 non-code changelog bullets are excluded, not silently
 dropped: section 2 lists them and their reasons.
 
+### Round-14 addition (1 guard)
+
+Round 14 added `disable-adalora-idempotent`: `disable_adalora` snapshotted `scaling` unconditionally, so a repeat disable or disabling a merged layer lost the adapter scaling. It now mirrors `disable_lora`, with regression tests in `tests/core/test_adalora.py`, a property test in `tests/property/test_adapter_idempotence.py`, and a mutation mapping. The regression test was manually mutation-verified RED in this round; the full mutation harness requires a clean `src/`.
+
+| Guard                        | Test                                                                                                    | Property asserted                              |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| `disable-adalora-idempotent` | `tests/property/test_adapter_idempotence.py::test_adalora_balanced_disable_enable_restores_the_adapter` | nested AdaLoRA disable/enable restores scaling |
+
+### Round-15 addition (1 guard)
+
+Round 15 added `batch-stop-decodes-whole-characters`: the `batch_generate` stop path decoded generated ids one token at a time, turning split multi-byte characters into U+FFFD and preventing multi-byte stops from matching. It now uses `IncrementalDecoder`; regressions are in `tests/generation/test_eager.py` and `test_streaming_decoder.py`.
+
+| Guard                                 | Test                                                                                                 | Property asserted                         |
+| ------------------------------------- | ---------------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| `batch-stop-decodes-whole-characters` | `tests/property/test_streaming_decoder.py::test_batch_generate_with_a_stop_decodes_whole_characters` | batch stop decoding assembles whole chars |
+
 ## 7. Limitations
 
 - **The guard table and CHANGELOG moved under this work.** `scripts/verify_guards.py` had
@@ -613,10 +629,10 @@ dropped: section 2 lists them and their reasons.
   The checker fails with an explicit message if the guard table and the registry drift;
   regenerate with `inventory.py --write` after guard changes.
 - Guard-to-commit linkage is a heuristic (literal pickaxe, whitespace-tolerant, prefers
-  `fix` commits). 11 guards are unlinked; their records use a curated or guard-derived
+  `fix` commits). 8 guards are unlinked; their records use a curated or guard-derived
   root-cause sentence and say so in `reason`.
 - Commit records are one per fix commit and 11 released-version changelog entries stay
-  unlinked, so the 530 total is an upper bound on distinct defects.
+  unlinked, so the 535 total is an upper bound on distinct defects.
 - Rounds 2-13 selected cheap, CPU-only, pure-function/state-machine defects. The 114
   converted records are those where the fix commit's diff gives a small, portable mutation;
   the remaining 340 example-guard records are fix commits whose trigger needs HTTP, IO,
@@ -654,10 +670,10 @@ uv run --frozen python scripts/check_bug_property_registry.py
 # inventory counts used above
 uv run python tests/property/inventory.py --stats
 
-# mutation matrix (49 guard + 114 custom -> RED)
+# mutation matrix (51 guard + 114 custom -> RED)
 uv run python tests/property/mutation_harness.py
 
 # raw source counts
 git log --format='%s' | awk 'tolower($0) ~ /^fix/' | wc -l                 # 561 fix commits
-grep -c 'Guard(' scripts/verify_guards.py                                  # 47 guards
+grep -c 'Guard(' scripts/verify_guards.py                                  # 51 guards
 ```

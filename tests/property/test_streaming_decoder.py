@@ -26,6 +26,7 @@ import torch
 from hypothesis import assume, given, settings
 from hypothesis import strategies as st
 
+import llm.generation.eager as eager
 from llm.generation.eager import stream_generate
 from llm.models.decoder import DecoderModel
 
@@ -117,6 +118,32 @@ def test_streamed_text_equals_the_non_streamed_decode(case: tuple[str, list[byte
     assert streamed == tokenizer.decode(ids)
     assert streamed == text, "a character split across tokens must be assembled, not replaced with U+FFFD"
     assert "\ufffd" not in streamed
+
+
+@settings(max_examples=8, deadline=None, derandomize=True)
+@given(_split_text())
+def test_batch_generate_with_a_stop_decodes_whole_characters(case: tuple[str, list[bytes]]) -> None:
+    _text, chunks = case
+    tokenizer = _ByteChunkTokenizer(chunks)
+    ids = list(range(1, len(chunks) + 1))
+    expected = tokenizer.decode([0]) + tokenizer.decode(ids)
+    forced = iter(ids)
+    original = eager.sample_next_token
+    eager.sample_next_token = lambda *a, **k: next(forced)
+    try:
+        result = eager.batch_generate(
+            _tiny_model(),
+            tokenizer,  # type: ignore[arg-type]
+            ["p"],
+            max_new_tokens=len(ids),
+            temperature=0.0,
+            stop="ZZZ",
+            use_cache=False,
+        )
+    finally:
+        eager.sample_next_token = original
+    assert result == [expected]
+    assert "\ufffd" not in result[0] or "\ufffd" in tokenizer.decode(ids)
 
 
 @settings(max_examples=8, deadline=None, derandomize=True)

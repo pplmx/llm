@@ -232,6 +232,13 @@ GUARDS: tuple[Guard, ...] = (
         test="tests/generation/test_eager.py",
     ),
     Guard(
+        name="batch-stop-decodes-whole-characters",
+        source="src/llm/generation/eager.py",
+        fixed="            decoder = IncrementalDecoder(tokenizer)\n            gen_start = len(encoded_prompts[i])\n            for tid in generated_ids[i][gen_start:]:\n                generated_part += decoder.push(tid)",
+        broken="            running = prompt_texts[i]\n            p_len = len(prompt_texts[i])\n            gen_start = len(encoded_prompts[i])\n            for tid in generated_ids[i][gen_start:]:\n                running += tokenizer.decode([tid])\n                generated_part = running[p_len:]",
+        test="tests/generation/test_eager.py",
+    ),
+    Guard(
         name="stream-flushes-the-decoder",
         source="src/llm/generation/eager.py",
         fixed="    tail = incremental.finalize()",
@@ -387,6 +394,19 @@ GUARDS: tuple[Guard, ...] = (
     # IA3 had the same nested-disable bug as the adapter path: every call
     # re-snapshotted the active (one) scale, so the next enable restored ones
     # and the trained multiplier was gone.
+    Guard(
+        name="disable-adalora-idempotent",
+        source="src/llm/core/adalora.py",
+        fixed=(
+            "        if module._merged_scaling is not None:\n"
+            "            continue  # merged: the adapter is already inert, keep the snapshot\n"
+            '        if getattr(module, "_original_scaling", None) is not None:\n'
+            "            continue  # already disabled: keep the first snapshot\n"
+            "        module._original_scaling = module.scaling\n"
+        ),
+        broken="        module._original_scaling = module.scaling\n",
+        test="tests/core/test_adalora.py",
+    ),
     Guard(
         name="disable-ia3-idempotent",
         source="src/llm/core/ia3.py",

@@ -114,6 +114,9 @@ MAPPING: dict[str, tuple[str, ...]] = {
     "clip-max-norm-finite": (
         f"{PROPERTY_TESTS}/test_training_numeric_guards.py::test_zero_clipping_refuses_a_non_finite_max_norm",
     ),
+    "batch-stop-decodes-whole-characters": (
+        f"{PROPERTY_TESTS}/test_streaming_decoder.py::test_batch_generate_with_a_stop_decodes_whole_characters",
+    ),
     "disable-adapter-idempotent": (
         f"{PROPERTY_TESTS}/test_adapter_idempotence.py::test_balanced_disable_enable_restores_the_trained_adapter",
     ),
@@ -166,6 +169,9 @@ MAPPING: dict[str, tuple[str, ...]] = {
         f"{PROPERTY_TESTS}/test_guards_round10.py::test_the_responses_stream_holds_the_inference_semaphore",
     ),
     # Lead added this guard with its regression test in round 10.
+    "disable-adalora-idempotent": (
+        f"{PROPERTY_TESTS}/test_adapter_idempotence.py::test_adalora_balanced_disable_enable_restores_the_adapter",
+    ),
     "disable-ia3-idempotent": (
         "tests/core/test_ia3_disable_nested.py::test_nested_disable_restores_the_trained_scale",
         "tests/core/test_ia3_disable_nested.py::test_disable_then_enable_then_disable_again_still_snapshots",

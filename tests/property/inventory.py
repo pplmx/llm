@@ -83,6 +83,10 @@ _GUARD_FALLBACK: dict[str, tuple[str, str]] = {
         "The prefix cache did not pin the blocks it referenced.",
         "Pinned prefix blocks could be recycled and the cache silently reused for different content; root cause summarised from the guard.",
     ),
+    "batch-stop-decodes-whole-characters": (
+        "`batch_generate` with any `stop` configured decoded generated tokens one at a time (`tokenizer.decode([tid])`), so a multi-byte character split across tokens became U+FFFD in the returned text and could never match its stop string.",
+        "A stop-hit reply lost the matching multi-byte text, and even a stop miss corrupted split UTF-8 characters; the no-stop path decoded the whole sequence correctly.",
+    ),
     "stage-prefix-atomic-validation": (
         "Stage-prefix admission validated its blocks after mutating allocator state.",
         "A rejected request could leave the allocator half-applied; root cause summarised from the guard.",
@@ -713,12 +717,13 @@ def build_rows() -> tuple[list[Row], dict[str, int]]:
             if linked_to_fix
             else (root_cause, impact)
         )
+        curated = guard.name in _GUARD_FALLBACK
         row = Row(
             id=f"G-{guard.name}",
             sources=sources,
             module=commit.module if linked_to_fix else guard.source.split("/")[2],
-            root_cause=guard_root if linked_to_fix else root_cause,
-            impact=guard_impact if linked_to_fix else impact,
+            root_cause=root_cause if curated else guard_root if linked_to_fix else root_cause,
+            impact=impact if curated else guard_impact if linked_to_fix else impact,
             status=PROPERTY_STATUS if guard.name in mapping else EXAMPLE_STATUS,
             test=mapping[guard.name][0] if guard.name in mapping else guard.test,
             reason=None

@@ -589,15 +589,15 @@ def batch_generate(
         prompt_texts = [tokenizer.decode(p) for p in encoded_prompts]
         results = []
         for i in range(batch_size):
-            running = prompt_texts[i]
-            p_len = len(prompt_texts[i])
             generated_part = ""
-            # Walk generated tokens one by one, checking for suffix stop
-            # after each decode (mirrors stream_generate incremental logic).
+            # Decode incrementally so a multi-byte character split across
+            # tokens is assembled instead of decoding each fragment alone to
+            # U+FFFD, which would both corrupt the output and make a stop
+            # string containing that character unmatchable.
+            decoder = IncrementalDecoder(tokenizer)
             gen_start = len(encoded_prompts[i])
             for tid in generated_ids[i][gen_start:]:
-                running += tokenizer.decode([tid])
-                generated_part = running[p_len:]
+                generated_part += decoder.push(tid)
                 truncated = False
                 for s in stops:
                     if generated_part.endswith(s):
@@ -606,6 +606,7 @@ def batch_generate(
                         break
                 if truncated:
                     break
+            generated_part += decoder.finalize()
             results.append(prompt_texts[i] + generated_part)
         return results
 
