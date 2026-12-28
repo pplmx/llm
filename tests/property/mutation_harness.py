@@ -1067,6 +1067,46 @@ CUSTOM_MUTATIONS: tuple[Mutation, ...] = (
             f"{PROPERTY_TESTS}/test_quant_hf_config_round13.py::test_the_published_dtype_falls_back_to_the_embedding_for_a_quantized_head",
         ),
     ),
+    # --- round 31: GGUF block interleave, relative offsets, arch key prefix,
+    # generation metric empty references and SFT empty-response rows ---
+    Mutation(
+        "gguf-interleave-blocks",
+        "src/llm/export/gguf/writer.py",
+        '    data_per_block = data.size // scales.size\n    dtype = np.dtype([("d", "<f2"), ("qs", ("u1", data_per_block))])\n    rec = np.zeros(scales.shape[0], dtype=dtype)\n    rec["d"] = scales.astype(np.float16)\n    rec["qs"] = np.asarray(data, dtype=np.uint8).reshape(scales.shape[0], data_per_block)\n    return rec.tobytes()',
+        '    return scales.astype("<f2").tobytes() + np.asarray(data, dtype=np.uint8).tobytes()',
+        (
+            f"{PROPERTY_TESTS}/test_gguf_metrics_sft_round31.py::test_gguf_q4_payload_interleaves_scale_before_block_data",
+            f"{PROPERTY_TESTS}/test_gguf_metrics_sft_round31.py::test_gguf_q8_payload_interleaves_scale_before_block_data",
+        ),
+    ),
+    Mutation(
+        "gguf-relative-tensor-offsets",
+        "src/llm/export/gguf/writer.py",
+        "        offset = 0\n        entries: list[tuple[str, GGMLQuantizationType, tuple[int, ...], bytes, int]] = []\n        for name, ttype, shape, payload in self._tensors:\n            entries.append((name, ttype, shape, payload, offset))\n            offset += align_up(len(payload), self.alignment)",
+        "        offset = data_start\n        entries: list[tuple[str, GGMLQuantizationType, tuple[int, ...], bytes, int]] = []\n        for name, ttype, shape, payload in self._tensors:\n            entries.append((name, ttype, shape, payload, offset))\n            offset += align_up(len(payload), self.alignment)",
+        (f"{PROPERTY_TESTS}/test_gguf_metrics_sft_round31.py::test_gguf_writer_offsets_are_relative_to_data_section",),
+    ),
+    Mutation(
+        "gguf-key-prefix-from-arch",
+        "src/llm/export/gguf/loader.py",
+        '    arch = str(metadata.get("general.architecture", "")).lower()\n    if not arch:\n        return ""\n    if f"{arch}.embedding_length" in metadata:\n        return arch\n    if "llama.embedding_length" in metadata:\n        return "llama"\n    return arch',
+        '    return "llama"',
+        (f"{PROPERTY_TESTS}/test_gguf_metrics_sft_round31.py::test_gguf_key_prefix_comes_from_general_architecture",),
+    ),
+    Mutation(
+        "generation-metrics-empty-references",
+        "src/llm/evaluation/metrics/generation.py",
+        '        if not predictions or not references:\n            return {"bleu": 0.0}',
+        '        if not predictions:\n            return {"bleu": 0.0}',
+        (f"{PROPERTY_TESTS}/test_gguf_metrics_sft_round31.py::test_generation_metrics_empty_references_return_zero",),
+    ),
+    Mutation(
+        "sft-empty-response-drop",
+        "src/llm/data/datasets/sft.py",
+        '                    if not _response_text.strip():\n                        logger.warning(\n                            "Skipping SFT row with an empty response: there is no supervised token to train on."\n                        )\n                        continue\n',
+        "",
+        (f"{PROPERTY_TESTS}/test_gguf_metrics_sft_round31.py::test_sft_dataset_drops_empty_response_rows",),
+    ),
     # --- round 30: GGUF empty tensors, ASR codec bound, DPO overlong prompt,
     # PPO truncated GAE bootstrap and RoPE absolute position growth ---
     Mutation(

@@ -323,6 +323,12 @@ MANUAL_PROPERTY_COVERAGE: dict[str, str] = {
     "C-20433930": "tests/property/test_gguf_asr_dpo_gae_rope_round30.py::test_dpo_dataset_drops_overlong_prompt_rows",
     "C-8b07c295": "tests/property/test_gguf_asr_dpo_gae_rope_round30.py::test_ppo_gae_truncated_episode_bootstraps_from_terminal_value",
     "C-78a433d5": "tests/property/test_gguf_asr_dpo_gae_rope_round30.py::test_rope_grows_for_absolute_position_ids_beyond_max_seq_len",
+    # Round 31
+    "C-553177c6": "tests/property/test_gguf_metrics_sft_round31.py::test_gguf_q4_payload_interleaves_scale_before_block_data",
+    "C-d827e7f4": "tests/property/test_gguf_metrics_sft_round31.py::test_gguf_writer_offsets_are_relative_to_data_section",
+    "C-835cbbd5": "tests/property/test_gguf_metrics_sft_round31.py::test_gguf_key_prefix_comes_from_general_architecture",
+    "C-636e3b76": "tests/property/test_gguf_metrics_sft_round31.py::test_generation_metrics_empty_references_return_zero",
+    "C-8cc0bc2e": "tests/property/test_gguf_metrics_sft_round31.py::test_sft_dataset_drops_empty_response_rows",
 }
 
 
