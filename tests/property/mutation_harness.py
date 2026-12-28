@@ -1067,6 +1067,52 @@ CUSTOM_MUTATIONS: tuple[Mutation, ...] = (
             f"{PROPERTY_TESTS}/test_quant_hf_config_round13.py::test_the_published_dtype_falls_back_to_the_embedding_for_a_quantized_head",
         ),
     ),
+    # --- round 40: SFT front truncation, over-window completion drop,
+    # non-finite penalties/logit_bias, perplexity coercion and metric names ---
+    Mutation(
+        "sft-front-truncation",
+        "src/llm/data/datasets/sft.py",
+        "        if len(input_ids) > self.max_seq_len:\n            input_ids = input_ids[-self.max_seq_len :]\n            labels = labels[-self.max_seq_len :]",
+        "        if len(input_ids) > self.max_seq_len:\n            input_ids = input_ids[: self.max_seq_len]\n            labels = labels[: self.max_seq_len]",
+        (f"{PROPERTY_TESTS}/test_data_eval_metrics_round40.py::test_sft_truncation_keeps_supervised_response_tail",),
+    ),
+    Mutation(
+        "sft-drop-overwindow-response",
+        "src/llm/data/datasets/sft.py",
+        '                    if len(self.tokenizer.encode(_response_text)) >= self.max_seq_len:\n                        logger.warning(\n                            "Skipping SFT row whose response alone reaches max_seq_len=%d: "\n                            "no prompt context could survive truncation.",\n                            self.max_seq_len,\n                        )\n                        continue',
+        "                    if False:\n                        continue",
+        (f"{PROPERTY_TESTS}/test_data_eval_metrics_round40.py::test_sft_drops_response_over_window",),
+    ),
+    Mutation(
+        "sampling-nonfinite-penalty",
+        "src/llm/generation/sampling.py",
+        '    if not math.isfinite(repetition_penalty):\n        # NaN fails both `<= 0` and `== 1.0`, so it passed the guard below and the\n        # early return, then wrote NaN into every seen token\'s score (measured:\n        # 3 of 20 entries became NaN). The softmax that follows then produces a\n        # NaN distribution and generation dies far from the cause.\n        raise ValueError(f"repetition_penalty must be finite, got {repetition_penalty!r}")\n',
+        "",
+        (f"{PROPERTY_TESTS}/test_data_eval_metrics_round40.py::test_penalty_helpers_reject_nonfinite_values",),
+    ),
+    Mutation(
+        "sampling-nonfinite-logit-bias",
+        "src/llm/generation/sampling.py",
+        '    for bias_value in logit_bias.values():\n        if not math.isfinite(bias_value):\n            raise ValueError(f"logit_bias values must be finite, got {bias_value!r}")',
+        "    pass",
+        (f"{PROPERTY_TESTS}/test_data_eval_metrics_round40.py::test_logit_bias_rejects_nonfinite_values",),
+    ),
+    Mutation(
+        "perplexity-1d-references",
+        "src/llm/evaluation/metrics/perplexity.py",
+        "        references = torch.atleast_2d(references)",
+        "        pass",
+        (
+            f"{PROPERTY_TESTS}/test_data_eval_metrics_round40.py::test_perplexity_accepts_1d_and_rejects_ragged_references",
+        ),
+    ),
+    Mutation(
+        "metrics-resolve-unknown-spot",
+        "src/llm/evaluation/metrics/__init__.py",
+        '            available = ", ".join(sorted(METRIC_REGISTRY))',
+        '            available = ", ".join(sorted(METRIC_REGISTRY))\n            continue',
+        (f"{PROPERTY_TESTS}/test_data_eval_metrics_round40.py::test_resolve_metrics_rejects_unknown_names",),
+    ),
     # --- round 39: HF arch detection, weight-role mapping, tied embeddings,
     # attention_bias mapping and MLA roundtrip ---
     Mutation(

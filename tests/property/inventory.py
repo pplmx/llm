@@ -377,6 +377,12 @@ MANUAL_PROPERTY_COVERAGE: dict[str, str] = {
     "C-9926a23e": "tests/property/test_hf_compat_round39.py::test_hf_gate_up_map_by_role_not_name",
     "C-5de1f6c4": "tests/property/test_hf_compat_round39.py::test_tied_checkpoint_copies_embeddings_into_lm_head",
     "C-fda8cfb2": "tests/property/test_hf_compat_round39.py::test_mla_roundtrip_preserves_attn_impl",
+    # Round 40
+    "C-e727640c": "tests/property/test_data_eval_metrics_round40.py::test_sft_truncation_keeps_supervised_response_tail",
+    "C-be573ec3": "tests/property/test_data_eval_metrics_round40.py::test_sft_drops_response_over_window",
+    "C-cbdd384c": "tests/property/test_data_eval_metrics_round40.py::test_penalty_helpers_reject_nonfinite_values",
+    "C-9a7a0c45": "tests/property/test_data_eval_metrics_round40.py::test_perplexity_accepts_1d_and_rejects_ragged_references",
+    "C-a286e44a": "tests/property/test_data_eval_metrics_round40.py::test_resolve_metrics_rejects_unknown_names",
 }
 
 
