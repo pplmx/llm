@@ -1067,6 +1067,50 @@ CUSTOM_MUTATIONS: tuple[Mutation, ...] = (
             f"{PROPERTY_TESTS}/test_quant_hf_config_round13.py::test_the_published_dtype_falls_back_to_the_embedding_for_a_quantized_head",
         ),
     ),
+    # --- round 39: HF arch detection, weight-role mapping, tied embeddings,
+    # attention_bias mapping and MLA roundtrip ---
+    Mutation(
+        "compat-mixtral-distinct",
+        "src/llm/compat/weight_mapping.py",
+        '    if "llama" in model_type:\n        return "llama"\n    elif "mixtral" in model_type:',
+        '    if "llama" in model_type:\n        return "llama"\n    elif "mixtral" in model_type:\n        return "llama"\n    elif False:',
+        (f"{PROPERTY_TESTS}/test_hf_compat_round39.py::test_unsupported_architectures_are_detected_distinctly",),
+    ),
+    Mutation(
+        "compat-unknown-rejected",
+        "src/llm/compat/weight_mapping.py",
+        '    model_type = config.get("model_type", "").lower()',
+        '    model_type = config.get("model_type", "").lower()\n    if model_type in ("gpt2", "gemma", "baichuan"):\n        return "llama"',
+        (f"{PROPERTY_TESTS}/test_hf_compat_round39.py::test_unsupported_architectures_are_detected_distinctly",),
+    ),
+    Mutation(
+        "compat-gate-up-role-map",
+        "src/llm/compat/weight_mapping.py",
+        '    "model.layers.{layer}.mlp.gate_proj.weight": "transformer_blocks.{layer}.mlp.fc1.weight",\n    "model.layers.{layer}.mlp.gate_proj.bias": "transformer_blocks.{layer}.mlp.fc1.bias",\n    "model.layers.{layer}.mlp.up_proj.weight": "transformer_blocks.{layer}.mlp.gate_proj.weight",\n    "model.layers.{layer}.mlp.up_proj.bias": "transformer_blocks.{layer}.mlp.gate_proj.bias",',
+        '    "model.layers.{layer}.mlp.gate_proj.weight": "transformer_blocks.{layer}.mlp.gate_proj.weight",\n    "model.layers.{layer}.mlp.up_proj.weight": "transformer_blocks.{layer}.mlp.fc1.weight",',
+        (f"{PROPERTY_TESTS}/test_hf_compat_round39.py::test_hf_gate_up_map_by_role_not_name",),
+    ),
+    Mutation(
+        "compat-attention-bias-map",
+        "src/llm/compat/weight_mapping.py",
+        '        "qkv_bias": hf_config.get("qkv_bias", hf_config.get("attention_bias", False)),\n        "mlp_bias": hf_config.get("mlp_bias", hf_config.get("attention_bias", False)),\n        "lm_head_bias": hf_config.get("lm_head_bias", hf_config.get("attention_bias", False)),',
+        '        "qkv_bias": hf_config.get("qkv_bias", False),\n        "mlp_bias": hf_config.get("mlp_bias", False),\n        "lm_head_bias": hf_config.get("lm_head_bias", False),',
+        (f"{PROPERTY_TESTS}/test_hf_compat_round39.py::test_attention_bias_maps_to_bias_flags",),
+    ),
+    Mutation(
+        "compat-tied-embeddings-copy",
+        "src/llm/compat/hf_loader.py",
+        '    if "lm_head.weight" in missing and "embedding_layer.token_embeddings.weight" in converted_state_dict:',
+        "    if False:",
+        (f"{PROPERTY_TESTS}/test_hf_compat_round39.py::test_tied_checkpoint_copies_embeddings_into_lm_head",),
+    ),
+    Mutation(
+        "compat-persist-mla-attn-impl",
+        "src/llm/compat/hf_publisher.py",
+        '    attn_impl = "mla" if type(model.transformer_blocks[0].self_attn).__name__ == "MultiLatentAttention" else "mha"',
+        '    attn_impl = "mha"',
+        (f"{PROPERTY_TESTS}/test_hf_compat_round39.py::test_mla_roundtrip_preserves_attn_impl",),
+    ),
     # --- round 38: PEFT safe weights_only load, nested rope_theta, and
     # persisted use_glu / norm_first / pos_encoding_learned flags ---
     Mutation(

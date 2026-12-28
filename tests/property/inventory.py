@@ -371,6 +371,12 @@ MANUAL_PROPERTY_COVERAGE: dict[str, str] = {
     "C-0808884d": "tests/property/test_peft_compat_round38.py::test_save_pretrained_persists_use_glu",
     "C-55866cc8": "tests/property/test_peft_compat_round38.py::test_save_pretrained_persists_norm_first",
     "C-d300d464": "tests/property/test_peft_compat_round38.py::test_save_pretrained_persists_learned_positional_encoding",
+    # Round 39
+    "C-7b54e183": "tests/property/test_hf_compat_round39.py::test_unsupported_architectures_are_detected_distinctly",
+    "C-fb4e84c3": "tests/property/test_hf_compat_round39.py::test_from_pretrained_rejects_mixtral_and_unknown",
+    "C-9926a23e": "tests/property/test_hf_compat_round39.py::test_hf_gate_up_map_by_role_not_name",
+    "C-5de1f6c4": "tests/property/test_hf_compat_round39.py::test_tied_checkpoint_copies_embeddings_into_lm_head",
+    "C-fda8cfb2": "tests/property/test_hf_compat_round39.py::test_mla_roundtrip_preserves_attn_impl",
 }
 
 
