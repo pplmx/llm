@@ -401,6 +401,12 @@ MANUAL_PROPERTY_COVERAGE: dict[str, str] = {
     "C-c52ef51e": "tests/property/test_runtime_checkpoint_data_round43.py::test_init_dvc_degrades_when_dvc_unavailable",
     "C-469fcf5d": "tests/property/test_runtime_checkpoint_data_round43.py::test_resume_rejects_mismatched_model_config",
     "C-9d894624": "tests/property/test_runtime_checkpoint_data_round43.py::test_resume_structural_mismatch_raises_not_scratch",
+    # Round 44
+    "C-0c2f8362": "tests/property/test_training_telemetry_flash_round44.py::test_evaluation_callback_gates_on_global_step",
+    "C-c30975f2": "tests/property/test_training_telemetry_flash_round44.py::test_batch_telemetry_x_index_is_batches_seen",
+    "C-80e7d830": "tests/property/test_training_telemetry_flash_round44.py::test_interior_micro_steps_have_no_gradient_norm",
+    "C-0cf5d456": "tests/property/test_training_telemetry_flash_round44.py::test_flash_attention_unavailable_raises_import_error",
+    "C-97b976ac": "tests/property/test_training_telemetry_flash_round44.py::test_lm_task_warns_on_nan_loss",
 }
 
 

@@ -1067,6 +1067,47 @@ CUSTOM_MUTATIONS: tuple[Mutation, ...] = (
             f"{PROPERTY_TESTS}/test_quant_hf_config_round13.py::test_the_published_dtype_falls_back_to_the_embedding_for_a_quantized_head",
         ),
     ),
+    # --- round 44: eval cadence on global_step, batches_seen telemetry,
+    # interior micro-step grad norm, flash-attn probe and NaN loss warning ---
+    Mutation(
+        "evaluation-callback-global-step-gate",
+        "src/llm/training/core/callbacks.py",
+        "        if global_step < 1 or global_step % self.eval_interval != 0:\n            return",
+        "        if global_step < 0:\n            return",
+        (f"{PROPERTY_TESTS}/test_training_telemetry_flash_round44.py::test_evaluation_callback_gates_on_global_step",),
+    ),
+    Mutation(
+        "tensorboard-logger-batches-seen",
+        "src/llm/training/core/callbacks.py",
+        '            global_step = getattr(self.engine, "batches_seen", self.engine.global_step)',
+        "            global_step = self.engine.global_step",
+        (f"{PROPERTY_TESTS}/test_training_telemetry_flash_round44.py::test_batch_telemetry_x_index_is_batches_seen",),
+    ),
+    Mutation(
+        "engine-no-placeholder-grad-norm",
+        "src/llm/training/core/engine.py",
+        "                grad_norm = None\n\n            # ``loss`` here is the RAW micro-batch loss",
+        "                grad_norm = torch.tensor(0.0, device=self.device)\n\n            # ``loss`` here is the RAW micro-batch loss",
+        (
+            f"{PROPERTY_TESTS}/test_training_telemetry_flash_round44.py::test_interior_micro_steps_have_no_gradient_norm",
+        ),
+    ),
+    Mutation(
+        "flash-attn-availability-gate",
+        "src/llm/core/attn/flash_attn.py",
+        "        if not FLASH_ATTN_AVAILABLE:",
+        "        if False:",
+        (
+            f"{PROPERTY_TESTS}/test_training_telemetry_flash_round44.py::test_flash_attention_unavailable_raises_import_error",
+        ),
+    ),
+    Mutation(
+        "lm-task-nan-loss-warning",
+        "src/llm/training/tasks/lm_task.py",
+        '            logger.warning(\n                "Non-finite training loss detected (%s) — criterion returned %s. Reporting "\n                "loss 0.0 / ppl 1.0 so the run continues, but this batch was NOT "\n                "learned; check learning rate, dtype, and data for divergence.",\n                "NaN" if torch.isnan(loss) else ("+inf" if loss.item() > 0 else "-inf"),\n                loss.item(),\n            )',
+        "            pass",
+        (f"{PROPERTY_TESTS}/test_training_telemetry_flash_round44.py::test_lm_task_warns_on_nan_loss",),
+    ),
     # --- round 43: plugin failure isolation, builtins bootstrap lock,
     # DVC graceful degradation and checkpoint config/structural mismatch ---
     Mutation(
