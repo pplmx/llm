@@ -239,6 +239,12 @@ MANUAL_PROPERTY_COVERAGE: dict[str, str] = {
     "C-3622b688": "tests/property/test_prune_eval_gen_round16.py::test_lm_task_perplexity_ignores_the_dataset_minus_100_mask",
     "C-423c229e": "tests/property/test_prune_eval_gen_round16.py::test_stream_generate_rejects_a_budget_at_or_over_the_context",
     "C-453f075d": "tests/property/test_prune_eval_gen_round16.py::test_speculative_generate_rejects_an_empty_prompt",
+    # Round 17
+    "C-6099d5bd": "tests/property/test_lora_cal_dedup_round17.py::test_ppo_mini_batch_size_must_be_positive",
+    "C-5a649b7d": "tests/property/test_lora_cal_dedup_round17.py::test_disable_lora_twice_keeps_the_first_snapshot",
+    "C-6b799af3": "tests/property/test_lora_cal_dedup_round17.py::test_fp8_static_scale_is_the_running_max_across_batches",
+    "C-6bbc35d3": "tests/property/test_lora_cal_dedup_round17.py::test_calibration_register_hooks_is_idempotent",
+    "C-6e2ded5d": "tests/property/test_lora_cal_dedup_round17.py::test_hf_stream_skip_counts_survivors",
 }
 
 

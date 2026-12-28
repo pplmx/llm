@@ -1067,6 +1067,43 @@ CUSTOM_MUTATIONS: tuple[Mutation, ...] = (
             f"{PROPERTY_TESTS}/test_quant_hf_config_round13.py::test_the_published_dtype_falls_back_to_the_embedding_for_a_quantized_head",
         ),
     ),
+    # --- round 17: PPO batch size, LoRA disable, FP8 static scale, calibration
+    # hooks and HF streaming skip ---
+    Mutation(
+        "ppo-mini-batch-size-positive",
+        "src/llm/training/core/config.py",
+        "        if self.mini_batch_size <= 0:",
+        "        if False:",
+        (f"{PROPERTY_TESTS}/test_lora_cal_dedup_round17.py::test_ppo_mini_batch_size_must_be_positive",),
+    ),
+    Mutation(
+        "disable-lora-idempotent",
+        "src/llm/core/lora.py",
+        '        if module._merged_scaling is not None:\n            continue  # merged: the adapter is already inert, keep the snapshot\n        if getattr(module, "_original_scaling", None) is not None:\n            continue  # already disabled: keep the first snapshot\n        module._original_scaling = module.scaling\n',
+        "        module._original_scaling = module.scaling\n",
+        (f"{PROPERTY_TESTS}/test_lora_cal_dedup_round17.py::test_disable_lora_twice_keeps_the_first_snapshot",),
+    ),
+    Mutation(
+        "fp8-static-scale-running-max",
+        "src/llm/quantization/fp8.py",
+        '                if name not in seeded:\n                    # First batch SEEDS the capture; later batches take a\n                    # RUNNING MAX. An ``numel() == 1`` sentinel cannot tell\n                    # "unset" from a 0-dim scalar (both have numel() == 1), so\n                    # the old branch re-seeded on EVERY batch and the scale\n                    # silently came from the LAST calibration batch —\n                    # larger activations later saturated the fp8 range\n                    # .\n                    captured[name] = amax\n                    seeded.add(name)\n                else:\n                    captured[name] = torch.maximum(captured[name], amax)',
+        "                captured[name] = amax",
+        (f"{PROPERTY_TESTS}/test_lora_cal_dedup_round17.py::test_fp8_static_scale_is_the_running_max_across_batches",),
+    ),
+    Mutation(
+        "calibration-hooks-idempotent",
+        "src/llm/quantization/calibration.py",
+        "        if self.hooks:\n            self.remove_hooks()",
+        "        if False:\n            self.remove_hooks()",
+        (f"{PROPERTY_TESTS}/test_lora_cal_dedup_round17.py::test_calibration_register_hooks_is_idempotent",),
+    ),
+    Mutation(
+        "hf-stream-skip-survivors",
+        "src/llm/data/sources.py",
+        "            if skipped < skip:\n                skipped += 1\n                continue\n            yield text.strip()",
+        "            yield text.strip()",
+        (f"{PROPERTY_TESTS}/test_lora_cal_dedup_round17.py::test_hf_stream_skip_counts_survivors",),
+    ),
     # --- round 16: gradient_clip_val bound, magnitude prune ties, perplexity
     # -100 mask, context budget and speculative empty prompt ---
     Mutation(
