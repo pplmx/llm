@@ -1067,6 +1067,53 @@ CUSTOM_MUTATIONS: tuple[Mutation, ...] = (
             f"{PROPERTY_TESTS}/test_quant_hf_config_round13.py::test_the_published_dtype_falls_back_to_the_embedding_for_a_quantized_head",
         ),
     ),
+    # --- round 28: TransformerBlock shared norm instance, BPE pad fallback,
+    # prefix-shifted causal sdpa, rank-4 bool mask merge and absolute window ---
+    Mutation(
+        "transformer-block-shared-norm-instance",
+        "src/llm/core/transformer_block.py",
+        '        if isinstance(norm_type, nn.Module):\n            raise TypeError(\n                "norm_type must be a factory callable (e.g. from NORM_REGISTRY), "\n                "not an already-constructed nn.Module. Pass norm_impl=\'rms_norm\' "\n                "or \'layer_norm\' to DecoderModel instead of pre-constructed norm modules."\n            )\n        if not callable(norm_type):\n            raise TypeError(f"norm_type must be a callable factory, got {type(norm_type).__name__}.")\n        self.norm1 = norm_type(hidden_size, eps=norm_eps, **factory_kwargs)\n        self.norm2 = norm_type(hidden_size, eps=norm_eps, **factory_kwargs)',
+        "        self.norm1 = norm_type\n        self.norm2 = norm_type",
+        (
+            f"{PROPERTY_TESTS}/test_attn_mask_rope_bpe_round28.py::test_transformer_block_factory_norms_never_share_parameters",
+            f"{PROPERTY_TESTS}/test_attn_mask_rope_bpe_round28.py::test_transformer_block_rejects_a_preconstructed_norm_instance",
+        ),
+    ),
+    Mutation(
+        "bpe-pad-token-fallback",
+        "src/llm/tokenization/bpe_tokenizer.py",
+        '        pad_id = self.tokenizer.token_to_id("[PAD]")\n        if pad_id is not None:\n            return pad_id\n        unk_id = self.unk_token_id\n        # falling back to the UNK id aliases pad == unk. Make the\n        # aliasing explicit (see :attr:`unk_token_id`) so consumers masking\n        # pad logits do not silently also suppress OOV/UNK tokens.\n        return unk_id if unk_id is not None else 0',
+        '        return self.tokenizer.token_to_id("[PAD]")',
+        (
+            f"{PROPERTY_TESTS}/test_attn_mask_rope_bpe_round28.py::test_bpe_pad_token_id_is_never_none_when_pad_missing",
+            f"{PROPERTY_TESTS}/test_attn_mask_rope_bpe_round28.py::test_bpe_pad_token_id_prefers_explicit_pad_then_unk_then_zero",
+        ),
+    ),
+    Mutation(
+        "sdpa-prefix-causal-diagonal",
+        "src/llm/core/attn/sdpa.py",
+        "            full_mask = torch.triu(\n                torch.ones((seq_len_q, seq_len_k), device=device, dtype=torch.bool),\n                diagonal=1 + prefix_len,\n            )",
+        "            full_mask = torch.triu(\n                torch.ones((seq_len_q, seq_len_k), device=device, dtype=torch.bool),\n                diagonal=1,\n            )",
+        (
+            f"{PROPERTY_TESTS}/test_attn_mask_rope_bpe_round28.py::test_sdpa_causal_prefix_shift_keeps_real_context_visible",
+        ),
+    ),
+    Mutation(
+        "sdpa-rank4-mask-lift",
+        "src/llm/core/attn/sdpa.py",
+        "                bool_mask = attn_mask\n                if bool_mask.ndim == 2:\n                    is_attention_plane = query.dim() == 4 and bool_mask.shape == (\n                        query.size(-2),\n                        key.size(-2),\n                    )\n                    if not is_attention_plane:\n                        bool_mask = bool_mask.unsqueeze(1).unsqueeze(1)\n                full_mask = bool_mask if full_mask is None else (full_mask | bool_mask)",
+        "                full_mask = attn_mask if full_mask is None else (full_mask | attn_mask)",
+        (f"{PROPERTY_TESTS}/test_attn_mask_rope_bpe_round28.py::test_sdpa_causal_merges_per_sample_bool_mask",),
+    ),
+    Mutation(
+        "sdpa-window-absolute-query",
+        "src/llm/core/attn/sdpa.py",
+        "            row_offset = max(0, seq_len_k - seq_len_q)\n            row_idx = (torch.arange(seq_len_q, device=device) + row_offset).unsqueeze(1)",
+        "            row_idx = torch.arange(seq_len_q, device=device).unsqueeze(1)",
+        (
+            f"{PROPERTY_TESTS}/test_attn_mask_rope_bpe_round28.py::test_sdpa_sliding_window_decode_uses_absolute_query_position",
+        ),
+    ),
     # --- round 27: sampling validation (top_k / top_p / repetition_penalty),
     # GPTQ/AWQ odd 4-bit weight guards and MLA latent causal flag ---
     Mutation(

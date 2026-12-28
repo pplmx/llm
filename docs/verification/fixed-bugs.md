@@ -35,8 +35,8 @@ uv run python tests/property/mutation_harness.py    # mutation matrix
 | `CHANGELOG.md` `### Fixed` bullets | 32 unique | 28 code entries | 4 non-code  |
 
 **Total records: 542** (51 guard records `G-*`, 480 commit records `C-*`, 11 changelog-only
-records `CH-*`). Of these, **235 are `property-testable`**: all 51 guard-verified defects plus
-184 records converted from `example-guard`/`unclassified` over rounds 2-27.
+records `CH-*`). Of these, **240 are `property-testable`**: all 51 guard-verified defects plus
+189 records converted from `example-guard`/`unclassified` over rounds 2-28.
 
 Rules, all mechanical (implemented in `tests/property/inventory.py`):
 
@@ -92,16 +92,16 @@ housekeeping rather than a runtime defect).
 
 | Status              | Records | Meaning                                                       |
 | ------------------- | ------- | ------------------------------------------------------------- |
-| `property-testable` | 235     | Covered by a hypothesis property or a guard's regression test |
-| `example-guard`     | 277     | An example/behavioural regression test exists; not converted  |
+| `property-testable` | 240     | Covered by a hypothesis property or a guard's regression test |
+| `example-guard`     | 272     | An example/behavioural regression test exists; not converted  |
 | `unclassified`      | 30      | No test located for the record                                |
 | `non-code`          | 0       | Excluded — see section 2; never emitted as a record           |
 
-`example-guard` is now 277 commit records whose commit shipped a regression test in the
+`example-guard` is now 272 commit records whose commit shipped a regression test in the
 same change; every guard record is mapped. `unclassified` is 19 `src/`-touching fix
 commits with no test in the tree plus the 11 unlinked changelog-only records.
 
-## 4. Property-testable defects (235)
+## 4. Property-testable defects (240)
 
 One representative test per record; 99 further test functions in the same files support
 these entries without being individually claimed (the checker prints them as a note).
@@ -777,6 +777,18 @@ Round 27 converted 5 `example-guard` records; every test was mutation-checked RE
 | `C-2da659df` | `test_sampling_mla_quant_round27.py::test_gptq_and_awq_reject_odd_4bit_weight_counts`                           | GPTQ/AWQ reject odd 4-bit total weights up front       |
 | `C-74107e2b` | `test_sampling_mla_quant_round27.py::test_mla_latent_attention_ignores_is_causal_flag`                          | MLA latent attention does not auto-causal over latents |
 
+### Round-28 additions (5 records)
+
+Round 28 converted 5 `example-guard` records; every test was mutation-checked RED.
+
+| Bug id       | New property test                                                                                   | Property asserted                                               |
+| ------------ | --------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| `C-0637981c` | `test_attn_mask_rope_bpe_round28.py::test_transformer_block_rejects_a_preconstructed_norm_instance` | factory norms never share parameters / instance is rejected     |
+| `C-1636e25f` | `test_attn_mask_rope_bpe_round28.py::test_bpe_pad_token_id_is_never_none_when_pad_missing`          | BPE pad_token_id falls back to UNK then 0                       |
+| `C-2abb7989` | `test_attn_mask_rope_bpe_round28.py::test_sdpa_causal_prefix_shift_keeps_real_context_visible`      | prefix K/V shifts the causal diagonal so real keys stay visible |
+| `C-a0276434` | `test_attn_mask_rope_bpe_round28.py::test_sdpa_causal_merges_per_sample_bool_mask`                  | [B,S] bool mask broadcasts without axis collision               |
+| `C-8fa213ce` | `test_attn_mask_rope_bpe_round28.py::test_sdpa_sliding_window_decode_uses_absolute_query_position`  | decode sliding window uses absolute query positions             |
+
 The 61 non-code fix commits and 4 non-code changelog bullets are excluded, not silently
 dropped: section 2 lists them and their reasons.
 
@@ -815,7 +827,7 @@ Round 15 added `batch-stop-decodes-whole-characters`: the `batch_generate` stop 
   unlinked, so the 542 total is an upper bound on distinct defects.
 - Rounds 2-14 selected cheap, CPU-only, pure-function/state-machine defects. The 119
   converted records are those where the fix commit's diff gives a small, portable mutation;
-  the remaining 277 example-guard records are fix commits whose trigger needs HTTP, IO,
+  the remaining 272 example-guard records are fix commits whose trigger needs HTTP, IO,
   distributed collectives or a real model forward. Every guard record is mapped to a test
   (property test or the guard's own regression test) and covered by the mutation matrix.
 - Root cause/impact for commit records are extracted from the commit body's first two

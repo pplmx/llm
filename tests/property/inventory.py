@@ -305,6 +305,12 @@ MANUAL_PROPERTY_COVERAGE: dict[str, str] = {
     "C-ea019442": "tests/property/test_sampling_mla_quant_round27.py::test_sampling_probs_rejects_nan_top_p",
     "C-2da659df": "tests/property/test_sampling_mla_quant_round27.py::test_gptq_and_awq_reject_odd_4bit_weight_counts",
     "C-74107e2b": "tests/property/test_sampling_mla_quant_round27.py::test_mla_latent_attention_ignores_is_causal_flag",
+    # Round 28
+    "C-0637981c": "tests/property/test_attn_mask_rope_bpe_round28.py::test_transformer_block_rejects_a_preconstructed_norm_instance",
+    "C-1636e25f": "tests/property/test_attn_mask_rope_bpe_round28.py::test_bpe_pad_token_id_is_never_none_when_pad_missing",
+    "C-2abb7989": "tests/property/test_attn_mask_rope_bpe_round28.py::test_sdpa_causal_prefix_shift_keeps_real_context_visible",
+    "C-a0276434": "tests/property/test_attn_mask_rope_bpe_round28.py::test_sdpa_causal_merges_per_sample_bool_mask",
+    "C-8fa213ce": "tests/property/test_attn_mask_rope_bpe_round28.py::test_sdpa_sliding_window_decode_uses_absolute_query_position",
 }
 
 
