@@ -1067,6 +1067,53 @@ CUSTOM_MUTATIONS: tuple[Mutation, ...] = (
             f"{PROPERTY_TESTS}/test_quant_hf_config_round13.py::test_the_published_dtype_falls_back_to_the_embedding_for_a_quantized_head",
         ),
     ),
+    # --- round 19: SmoothQuant fp16 scale floor, PTQ empty-model refusal,
+    # KV-cache capability message, data_source registry and empty-corpus warning ---
+    Mutation(
+        "smoothquant-act-scale-fp16-floor",
+        "src/llm/quantization/smooth.py",
+        "    return max(scale, _ACT_SCALE_FLOOR)",
+        "    return max(scale, 1e-8)",
+        (f"{PROPERTY_TESTS}/test_config_quant_data_round19.py::test_smoothquant_dead_layer_scale_survives_fp16",),
+    ),
+    Mutation(
+        "ptq-empty-model-refusal",
+        "src/llm/quantization/ptq.py",
+        '    if not replacements:\n        # Every sibling method (gptq / awq / smooth / fp8) refuses a model with\n        # no ``nn.Linear``; this one logged "Quantized 0 linear layers" and\n        # returned an unquantized COPY, so a caller who forgot a Linear (or\n        # passed an already-quantized model) got a silent no-op that only\n        # showed up as an unchanged file size. Same message as the siblings.\n        raise ValueError("model has no nn.Linear modules; nothing to quantize.")',
+        '    if False:\n        raise ValueError("model has no nn.Linear modules; nothing to quantize.")',
+        (f"{PROPERTY_TESTS}/test_config_quant_data_round19.py::test_simple_ptq_rejects_a_model_without_linear",),
+    ),
+    Mutation(
+        "kv-cache-error-derived-list",
+        "src/llm/models/config.py",
+        """            kv_capable = sorted(name for name, supports in ATTENTION_KV_CACHE_CAPABILITY.items() if supports)
+            raise ValueError(
+                f"attn_impl='{self.attn_impl}' does not support KV cache "
+                f"(capability=False). Set model.use_kv_cache=False or switch "
+                f"to an attention impl that supports KV cache "
+                f"(currently: {', '.join(kv_capable)})."
+            )""",
+        """            raise ValueError(
+                f"attn_impl='{self.attn_impl}' does not support KV cache "
+                f"(capability=False). Set model.use_kv_cache=False or switch "
+                f"to an attention impl that supports KV cache (currently: mha)."
+            )""",
+        (f"{PROPERTY_TESTS}/test_config_quant_data_round19.py::test_kv_cache_error_lists_every_capable_impl",),
+    ),
+    Mutation(
+        "data-source-registry-validator",
+        "src/llm/training/core/config.py",
+        '        if value in {"local", "hf", "dedup_local", "dedup_hf"}:\n            return value\n        from llm.data.sources import SOURCE_REGISTRY, ensure_sources_registered\n\n        ensure_sources_registered()\n        if value not in SOURCE_REGISTRY:\n            raise ValueError(f"unknown data_source {value!r}; known sources: {SOURCE_REGISTRY.names()}")\n        return value',
+        '        if value not in {"local", "hf", "dedup_local", "dedup_hf"}:\n            raise ValueError(f"unknown data_source {value!r}; known sources: []")\n        return value',
+        (f"{PROPERTY_TESTS}/test_config_quant_data_round19.py::test_data_source_accepts_a_registered_plugin_name",),
+    ),
+    Mutation(
+        "empty-corpus-warns",
+        "src/llm/data/datasets/text.py",
+        '            logger.warning(\n                "Text file %s is empty: the dataset will contain 0 sequences, so "\n                "training/evaluation over it does nothing. Check the --dataset-path "\n                "value and whether the corpus downloaded correctly.",\n                self.file_path,\n            )\n',
+        "",
+        (f"{PROPERTY_TESTS}/test_config_quant_data_round19.py::test_empty_corpus_warns_and_yields_no_sequences",),
+    ),
     # --- round 18: sampling temperature, out-of-vocab penalties, streaming
     # overlap and PPO learning-rate / sampling knobs ---
     Mutation(

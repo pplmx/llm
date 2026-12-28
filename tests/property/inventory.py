@@ -251,6 +251,12 @@ MANUAL_PROPERTY_COVERAGE: dict[str, str] = {
     "C-cca6e8a4": "tests/property/test_sampling_streaming_ppo_round18.py::test_streaming_dataset_rejects_negative_overlap",
     "C-8a3c7eb6": "tests/property/test_sampling_streaming_ppo_round18.py::test_ppo_learning_rates_must_be_positive_and_finite",
     "C-af7efe6f": "tests/property/test_sampling_streaming_ppo_round18.py::test_ppo_temperature_must_be_finite_and_non_negative",
+    # Round 19
+    "C-3c5f7a77": "tests/property/test_config_quant_data_round19.py::test_smoothquant_dead_layer_scale_survives_fp16",
+    "C-ad17acbb": "tests/property/test_config_quant_data_round19.py::test_simple_ptq_rejects_a_model_without_linear",
+    "C-6575a180": "tests/property/test_config_quant_data_round19.py::test_kv_cache_error_lists_every_capable_impl",
+    "C-9484e540": "tests/property/test_config_quant_data_round19.py::test_data_source_accepts_a_registered_plugin_name",
+    "C-0d37634f": "tests/property/test_config_quant_data_round19.py::test_empty_corpus_warns_and_yields_no_sequences",
 }
 
 
