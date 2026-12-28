@@ -1003,7 +1003,32 @@ class TrainingEngine:
                 # scale) and ONLY at the step boundary — interior
                 # gradient-accumulation microbatches must not sync (the same
                 # rule the DDP no_sync() branch above enforces).
-                if is_tp(self.model):
+                # ``is_pp3d`` MUST precede ``is_tp``: a 3d stage is tagged
+                # ``_pp3d`` AND ``_tp`` (``apply_tensor_parallel_stage`` sets
+                # both). Taking the TP branch on a 3d stage silently skipped
+                # the cross-DP-column averaging (``allreduce_3d_dp_grads``) —
+                # the stage's ``_tp.dp_group`` is None, so ``allreduce_dp_grads``
+                # was a no-op — and clipped on the local TP group instead of
+                # the pipeline column, so DP columns trained on different data
+                # diverged and each stage clipped by a different factor.
+                # Mirrors the ordering in ``load_model_state_dict`` /
+                # ``model_state_dict``.
+                if is_pp3d(self.model):
+                    # '3d': first average gradients over the
+                    # data-parallel columns (no-op for dp_size==1), then do the
+                    # column-aware global-norm clip — every rank in a column
+                    # holds a DISJOINT TP-sharded stage, so the full norm is the
+                    # sum over the pipeline column and each rank must clip by
+                    # the SAME factor (mirrors the PP-aware clip).
+                    allreduce_3d_dp_grads(self.model)
+                    rt3 = cast(Any, self.model)._pp3d
+                    clip_group = rt3.pp_group if rt3.pp_group is not None else dist.group.WORLD
+                    grad_norm = clip_grad_norm_tp(
+                        self.model,
+                        effective_clip_val,
+                        group=clip_group,
+                    )
+                elif is_tp(self.model):
                     allreduce_dp_grads(self.model)
                     # TP-aware global-norm clip: EVERY rank must use the FULL
                     # model's norm (all-reduced over the TP group), not its own
@@ -1026,21 +1051,6 @@ class TrainingEngine:
                         effective_clip_val,
                         group=cast(Any, self.model)._pp.group,
                     )
-                elif is_pp3d(self.model):
-                    # '3d': first average gradients over the
-                    # data-parallel columns (no-op for dp_size==1), then do the
-                    # column-aware global-norm clip — every rank in a column
-                    # holds a DISJOINT TP-sharded stage, so the full norm is the
-                    # sum over the pipeline column and each rank must clip by
-                    # the SAME factor (mirrors the PP-aware clip).
-                    allreduce_3d_dp_grads(self.model)
-                    rt3 = cast(Any, self.model)._pp3d
-                    clip_group = rt3.pp_group if rt3.pp_group is not None else dist.group.WORLD
-                    grad_norm = clip_grad_norm_tp(
-                        self.model,
-                        effective_clip_val,
-                        group=clip_group,
-                    )
                 elif self.is_training_zero and self.zero_stage == 2:
                     # ZeRO Stage-2 (ADR-014): gradients are sharded, so the ORDER
                     # is reversed relative to Stage-1 — clip FIRST on the global
@@ -1055,7 +1065,14 @@ class TrainingEngine:
                     # the other branches.
                     if not isinstance(self.optimizer, ZeroStage2Optimizer):  # pragma: no cover - guarded at build
                         raise RuntimeError("zero_stage=2 requires a ZeroStage2Optimizer")
-                    grad_norm = self.optimizer.clip_gradients_globally(effective_clip_val)
+                    # ``clip_gradients_globally`` documents ``<= 0`` as "no
+                    # clipping" and refuses a non-finite max_norm, whereas the
+                    # resolved ``effective_clip_val`` turns 0 into inf for the
+                    # torch ``clip_grad_norm_`` branches (where inf is a
+                    # no-op). Forward the raw setting here so the documented
+                    # ``gradient_clip_val=0`` does not raise on the first step;
+                    # the global norm is still computed for the finite guard.
+                    grad_norm = self.optimizer.clip_gradients_globally(clip_val)
                     self.optimizer.reduce_gradients_to_owners()
                 elif self.is_training_zero:
                     # ZeRO Stage-1: the model is a plain full
