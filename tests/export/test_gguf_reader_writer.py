@@ -537,3 +537,24 @@ class TestReferenceReaderCompatibility:
         expected = linear.weight.detach().cpu().float().numpy()
         assert recovered.shape == expected.shape, f"shape {recovered.shape} != {expected.shape}"
         assert np.allclose(recovered, expected, atol=1e-2), "values do not match within F16 precision"
+
+
+class TestCustomAlignment:
+    """A non-default alignment must be recorded and honored on read-back."""
+
+    def test_custom_alignment_roundtrips(self, tmp_path):
+        arr = np.arange(96, dtype=np.float32).reshape(3, 32)
+        path = tmp_path / "aligned.gguf"
+        writer = GGUFWriter(path, alignment=256)
+        writer.add_metadata("general.name", "aligned")
+        writer.add_tensor("w", arr, ggml_type="f32")
+        writer.write()
+
+        reader = GGUFReader(path)
+        assert reader.metadata["general.alignment"] == 256
+        assert reader._data_start % 256 == 0
+        assert np.array_equal(reader.read_tensor("w"), arr)
+
+    def test_non_power_of_two_alignment_rejected(self):
+        with pytest.raises(ValueError, match="power of two"):
+            GGUFWriter("x.gguf", alignment=96)

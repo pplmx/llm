@@ -800,3 +800,42 @@ def test_a_compatible_tensor_really_is_k_quantized(tmp_path):
     assert int(GGMLQuantizationType.Q4_K) in types, (
         f"a 256-multiple model was not K-quantized; tensor types were {sorted(types)}"
     )
+
+
+# --- all-positive non-constant blocks must keep their absolute level ---------
+#
+# The K-quant decode is ``d*sc*q - dmin*m``. A block whose minimum is positive
+# (e.g. a shifted ReLU / GELU-like range, or a bias-offset weight row) used to
+# leave ``dmin`` at zero and encode only the span: every value collapsed to the
+# span fraction (a [1, 2] block decoded as ~0.12 instead of [1, 2]).
+# ``dmin`` is now allowed to be negative so the positive minimum is folded back.
+
+
+@pytest.mark.parametrize(
+    ("qtype", "quantize", "dequantize"),
+    [
+        (GGMLQuantizationType.Q4_K, "quantize_q4_k", "dequantize_q4_k"),
+        (GGMLQuantizationType.Q5_K, "quantize_q5_k", "dequantize_q5_k"),
+        (GGMLQuantizationType.Q2_K, "quantize_q2_k", "dequantize_q2_k"),
+    ],
+    ids=lambda v: v if isinstance(v, str) else "",
+)
+def test_a_positive_range_block_keeps_its_absolute_level(qtype, quantize, dequantize):
+    from llm.export.gguf import quant as gq
+
+    rng = np.random.default_rng(0)
+    data = np.concatenate(
+        [
+            np.linspace(1.0, 2.0, 256, dtype=np.float32),
+            (rng.standard_normal(256).astype(np.float32) + 10.0),
+        ]
+    )
+    restored = getattr(gq, dequantize)(getattr(gq, quantize)(data), data.size)
+    for start in (0, 256):
+        source = data[start : start + 256]
+        got = restored[start : start + 256]
+        rel = float(np.linalg.norm(got - source) / np.linalg.norm(source))
+        assert rel < 0.1, (
+            f"{qtype.name}: positive-range block [{source.min():.3f}, {source.max():.3f}] "
+            f"decoded to [{got.min():.3f}, {got.max():.3f}] (relative error {rel:.3f})"
+        )

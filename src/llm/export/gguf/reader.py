@@ -172,7 +172,13 @@ class GGUFReader:
             )
         self.tensors = tensors
 
-        self._data_start = align_up(pos, GGUF_DEFAULT_ALIGNMENT)
+        raw_alignment = metadata.get("general.alignment", GGUF_DEFAULT_ALIGNMENT)
+        if not isinstance(raw_alignment, int) or raw_alignment <= 0 or raw_alignment & (raw_alignment - 1):
+            raise GGUFError(
+                f"{self.path}: invalid general.alignment {raw_alignment!r} (must be a positive power of two)"
+            )
+        self.alignment = raw_alignment
+        self._data_start = align_up(pos, self.alignment)
         self._data = data
         for info in tensors.values():
             # ``offset`` is relative to the data section (GGUF spec / gguf-py):

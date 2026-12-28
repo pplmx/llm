@@ -375,12 +375,21 @@ class DedupTextSource(TextSource):
         # a resumed shard that re-yields already-seen text is silent data
         # corruption, while the re-read is bounded by one pass over the prefix.
         skipped = 0
+        counted_baseline: set[str] = set()
         handle = None
         try:
             for text in self.inner.iter_texts():
                 normalized = self.normalize(text)
                 digest = hashlib.new(self.hash_algo, normalized.encode("utf-8")).hexdigest()
                 if digest in seen:
+                    # A persisted baseline record is a survivor the previous run
+                    # may already have consumed before the checkpoint. Count
+                    # each baseline survivor toward ``skip`` once, so a partial
+                    # resume does not skip the persisted prefix twice and drop
+                    # fresh rows (a,b persisted -> skip=2 yielded e,f).
+                    if digest in self._persisted and digest not in counted_baseline and skipped < skip:
+                        counted_baseline.add(digest)
+                        skipped += 1
                     continue
                 if skipped < skip:
                     # A survivor the caller already consumed before the

@@ -544,3 +544,32 @@ class TestQuantizedForwardIsNumericallyCorrect:
         assert max_error <= half_step + 1e-6, (
             f"dequantization error {max_error:.6f} exceeds the int8 half-step bound {half_step:.6f}"
         )
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+@pytest.mark.parametrize(
+    "config",
+    [
+        QuantConfig(bits=8, symmetric=True),
+        QuantConfig(bits=8, symmetric=True, per_channel=True),
+        QuantConfig(bits=8, symmetric=False),
+        QuantConfig(bits=8, symmetric=False, per_channel=True),
+    ],
+)
+def test_ptq_refuses_non_finite_weights(bad, config):
+    """Simple PTQ must reject NaN/Inf weights before deriving a scale."""
+    from llm.quantization.ptq import quantize_linear_layer
+
+    layer = nn.Linear(8, 4, bias=False)
+    with torch.no_grad():
+        layer.weight[1, 2] = bad
+    with pytest.raises(ValueError, match="non-finite"):
+        quantize_linear_layer(layer, config)
+
+
+def test_ptq_model_refuses_non_finite_weights():
+    model = nn.Sequential(nn.Linear(8, 4, bias=False))
+    with torch.no_grad():
+        model[0].weight[0, 0] = float("nan")
+    with pytest.raises(ValueError, match="non-finite"):
+        quantize_model(model, QuantConfig())

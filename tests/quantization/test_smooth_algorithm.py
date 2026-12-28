@@ -395,3 +395,25 @@ def test_smoothquant_reduces_activation_outliers_at_alpha_half():
         f"alpha=0.5 should flatten the per-channel activation range: "
         f"raw {raw_spread:.2f} -> smoothed {smoothed_spread:.2f}"
     )
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+def test_smoothquant_refuses_non_finite_weights(bad):
+    """SmoothQuant must reject NaN/Inf weights before computing scales."""
+    from llm.quantization.smooth import SmoothQuantConfig, SmoothQuantQuantizer
+
+    layer = nn.Linear(8, 4, bias=False)
+    with torch.no_grad():
+        layer.weight[1, 2] = bad
+    with pytest.raises(ValueError, match="non-finite"):
+        SmoothQuantQuantizer(layer, SmoothQuantConfig())
+
+
+def test_smoothquant_model_refuses_non_finite_weights():
+    from llm.quantization.smooth import SmoothQuantConfig, quantize_model_smoothquant
+
+    model = nn.Sequential(nn.Linear(8, 4, bias=False))
+    with torch.no_grad():
+        model[0].weight[0, 0] = float("nan")
+    with pytest.raises(ValueError, match="non-finite"):
+        quantize_model_smoothquant(model, iter([torch.ones(1, 8)]), config=SmoothQuantConfig())

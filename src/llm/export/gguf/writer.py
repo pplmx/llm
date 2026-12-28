@@ -196,12 +196,13 @@ class GGUFWriter:
         if alignment <= 0:
             raise ValueError(f"alignment must be positive, got {alignment}")
         if alignment < GGUF_DEFAULT_ALIGNMENT:
-            # The GGUF spec fixes tensor-data alignment at
-            # ``GGUF_DEFAULT_ALIGNMENT`` (32); the reader hardcodes 32 for
-            # ``_data_start``. A smaller writer alignment would emit a file
-            # whose own reader (and llama.cpp) rejects every tensor as
-            # preceding the data section. Reject it up front.
+            # The GGUF spec fixes the default at 32; a smaller writer alignment
+            # would emit a file whose tensors precede its data section.
             raise ValueError(f"alignment must be >= GGUF_DEFAULT_ALIGNMENT ({GGUF_DEFAULT_ALIGNMENT}), got {alignment}")
+        if alignment & (alignment - 1):
+            # GGUF records the alignment in ``general.alignment`` and the
+            # reference reader requires a power of two.
+            raise ValueError(f"alignment must be a power of two, got {alignment}")
         self.output_path = Path(output_path)
         self.version = version
         self.alignment = alignment
@@ -277,7 +278,13 @@ class GGUFWriter:
 
     def write(self) -> Path:
         """Assemble and atomically write the GGUF file; returns the output path."""
-        metadata_bytes = encode_metadata(self._metadata)
+        metadata = dict(self._metadata)
+        if self.alignment != GGUF_DEFAULT_ALIGNMENT:
+            # Readers derive the tensor-data start from ``general.alignment``;
+            # without it a 64/256-byte-aligned file is parsed at the default
+            # 32-byte stride and every tensor is read from the wrong offset.
+            metadata.setdefault("general.alignment", self.alignment)
+        metadata_bytes = encode_metadata(metadata)
         infos_size = sum(_tensor_info_size(name, shape) for name, _, shape, _ in self._tensors)
         data_start = align_up(GGUF_HEADER_SIZE + len(metadata_bytes) + infos_size, self.alignment)
 
@@ -306,7 +313,7 @@ class GGUFWriter:
                 GGUF_MAGIC,
                 self.version,
                 len(self._tensors),
-                len(self._metadata),
+                len(metadata),
             )
         )
         buf.write(metadata_bytes)

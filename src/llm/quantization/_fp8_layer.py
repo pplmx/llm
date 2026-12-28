@@ -25,6 +25,8 @@ from __future__ import annotations
 import torch
 import torch.nn as nn
 
+from llm.quantization._module_utils import reject_non_finite_weights
+
 FP8_TYPES: dict[str, torch.dtype] = {
     "e4m3": torch.float8_e4m3fn,
     "e5m2": torch.float8_e5m2,
@@ -149,6 +151,7 @@ def quantize_fp8_linear(
     """
     if dtype_name not in ENABLED:
         raise ValueError(f"Unsupported FP8 dtype {dtype_name!r}; expected one of {ENABLED}.")
+    reject_non_finite_weights(layer, "FP8")
     fp8_dtype = FP8_TYPES[dtype_name]
     fmax = FP8_MAX[dtype_name]
     w = layer.weight.data

@@ -758,3 +758,28 @@ def test_activations_far_above_the_scale_saturate_at_the_format_max(dtype_name: 
     with torch.no_grad():
         saturated = quantized._quantize_activations(probe)
     assert torch.isfinite(saturated).all(), f"{dtype_name} produced a non-finite activation"
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+def test_fp8_linear_refuses_non_finite_weight(bad):
+    """A non-finite weight must fail loudly, not produce a NaN layer.
+
+    ``quantize_fp8_linear`` derives the scale from ``abs().max()``; NaN
+    propagates through the clamp and the stored layer returns NaN on every
+    output element.
+    """
+    layer = nn.Linear(16, 8, bias=False)
+    with torch.no_grad():
+        layer.weight[1, 2] = bad
+    with pytest.raises(ValueError, match="non-finite"):
+        quantize_fp8_linear(layer)
+
+
+def test_fp8_linear_refuses_non_finite_weight_in_model():
+    """``quantize_model_fp8`` forwards to the same guard."""
+    model = nn.Sequential(nn.Linear(16, 8, bias=False))
+    with torch.no_grad():
+        model[0].weight[0, 0] = float("nan")
+    config = Fp8Config(activation="dynamic")
+    with pytest.raises(ValueError, match="non-finite"):
+        quantize_model_fp8(model, None, config=config)

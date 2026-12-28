@@ -12,7 +12,27 @@ the moment one was missed.
 
 from __future__ import annotations
 
+import torch
 from torch import nn
+
+
+def reject_non_finite_weights(layer: nn.Linear, algorithm: str) -> None:
+    """Refuse a layer whose weight holds NaN/Inf before quantization starts.
+
+    Quantizers derive their scales from ``abs().max()`` and cast to an integer
+    or low-precision grid; a non-finite weight propagates into every scale and
+    returns a layer that runs but emits NaN. Same guard and wording as the
+    GPTQ / AWQ quantizers.
+    """
+    weight = layer.weight
+    if weight.numel() and not torch.isfinite(weight).all():
+        nonfinite = int((~torch.isfinite(weight)).sum())
+        raise ValueError(
+            f"{algorithm} cannot quantize a layer with non-finite weights: {nonfinite} of "
+            f"{weight.numel()} values are NaN or Inf. A diverged checkpoint has to be "
+            "repaired before quantizing — the NaN would propagate into the scales and "
+            "produce a layer that runs but returns NaN."
+        )
 
 
 def replace_module(parent: nn.Module, name: str, new_module: nn.Module) -> None:

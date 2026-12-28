@@ -16,7 +16,7 @@ from typing import Any, cast
 import torch
 import torch.nn as nn
 
-from llm.quantization._module_utils import replace_module
+from llm.quantization._module_utils import reject_non_finite_weights, replace_module
 
 logger = logging.getLogger(__name__)
 
@@ -158,6 +158,7 @@ class QuantizedLinear(nn.Module):
 
         # Quantize weights
         weight = linear.weight.data
+        reject_non_finite_weights(linear, "PTQ")
 
         if not config.symmetric:
             # Asymmetric 8-bit weight quantization (scale + zero-point).

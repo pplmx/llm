@@ -20,7 +20,7 @@ from dataclasses import dataclass
 import torch
 import torch.nn as nn
 
-from llm.quantization._module_utils import replace_module
+from llm.quantization._module_utils import reject_non_finite_weights, replace_module
 from llm.quantization._policy import LayerQuantPolicy, resolve_layer_policies
 from llm.quantization._smooth_layer import SmoothQuantLinear
 from llm.quantization.calibration import CalibrationDataCollector, _single_thread_reductions
@@ -220,6 +220,7 @@ class SmoothQuantQuantizer:
     """
 
     def __init__(self, layer: nn.Linear, config: SmoothQuantConfig):
+        reject_non_finite_weights(layer, "SmoothQuant")
         self.config = config
         self.layer = layer
         self.device = layer.weight.device

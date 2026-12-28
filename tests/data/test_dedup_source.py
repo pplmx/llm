@@ -806,3 +806,57 @@ def test_both_modes_agree_on_skip(tmp_path):
         assert list(in_memory.iter_texts(skip=skip)) == list(persisted.iter_texts(skip=skip)), (
             f"the two dedup modes disagree at skip={skip}"
         )
+
+
+def test_persisted_partial_resume_does_not_skip_fresh_records(tmp_path):
+    """A mid-pass checkpoint persists only the yielded prefix; resuming with
+    ``skip=<consumed survivors>`` must continue at the next fresh record.
+
+    Counting the persisted baseline records as already consumed *and* skipping
+    ``skip`` fresh survivors dropped rows (a,b persisted -> skip=2 yielded
+    e,f instead of c,d,e,f).
+    """
+    data_path = _write(tmp_path, "data.txt", ["a", "b", "c", "d", "e", "f"])
+    seen_path = tmp_path / "seen.txt"
+    seen_path.write_text("", encoding="utf-8")
+
+    first = DedupTextSource(
+        LocalLineTextSource(data_path),
+        seen_hashes_path=seen_path,
+        write_seen_hashes=True,
+    )
+    iterator = first.iter_texts()
+    assert [next(iterator), next(iterator)] == ["a", "b"]
+
+    resumed = list(
+        DedupTextSource(
+            LocalLineTextSource(data_path),
+            seen_hashes_path=seen_path,
+            write_seen_hashes=True,
+        ).iter_texts(skip=2)
+    )
+    assert resumed == ["c", "d", "e", "f"]
+
+
+def test_persisted_partial_resume_with_duplicate_prefix(tmp_path):
+    """Baseline duplicates count once: in-pass duplicate suppression stays."""
+    data_path = _write(tmp_path, "data.txt", ["a", "a", "b", "c", "b", "d"])
+    seen_path = tmp_path / "seen.txt"
+    seen_path.write_text("", encoding="utf-8")
+
+    first = DedupTextSource(
+        LocalLineTextSource(data_path),
+        seen_hashes_path=seen_path,
+        write_seen_hashes=True,
+    )
+    iterator = first.iter_texts()
+    assert [next(iterator), next(iterator)] == ["a", "b"]
+
+    resumed = list(
+        DedupTextSource(
+            LocalLineTextSource(data_path),
+            seen_hashes_path=seen_path,
+            write_seen_hashes=True,
+        ).iter_texts(skip=2)
+    )
+    assert resumed == ["c", "d"]

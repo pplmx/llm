@@ -289,6 +289,7 @@ def _k_block_scales(groups: np.ndarray) -> tuple[float, float, np.ndarray]:
     spans = maxs - mins
     max_span = float(spans.max()) if spans.size else 0.0
     max_negmin = float(np.maximum(-mins, 0.0).max()) if mins.size else 0.0
+    max_posmin = float(np.maximum(mins, 0.0).max()) if mins.size else 0.0
 
     if max_span == 0.0:
         # Constant block (every element the same value, or all zeros).
@@ -300,7 +301,16 @@ def _k_block_scales(groups: np.ndarray) -> tuple[float, float, np.ndarray]:
         return 0.0, 0.0, spans
 
     dval = max_span / (15.0 * 63.0)
-    dminval = max_negmin / 63.0 if max_negmin > 0.0 else 0.0
+    # ``d*sc*q - dmin*m`` carries only one subtractive offset. When every
+    # group has a positive minimum, store it in a NEGATIVE dmin so the m
+    # term adds the level back; leaving dmin at zero collapsed the block to
+    # its span fraction (a [1, 2] block decoded as ~0.12).
+    if max_negmin > 0.0:
+        dminval = max_negmin / 63.0
+    elif max_posmin > 0.0:
+        dminval = -max_posmin / 63.0
+    else:
+        dminval = 0.0
     return dval, dminval, spans
 
 
@@ -340,7 +350,7 @@ def quantize_q4_k(data: np.ndarray) -> np.ndarray:
             gspan = float(spans[g])
             if dval > 0.0 and gspan > 0.0:
                 sc[g] = int(np.clip(round(gspan / (15.0 * dval)), 1, 63))
-            if dminval > 0.0:
+            if dminval != 0.0:
                 m[g] = int(np.clip(round(-float(mins[g]) / dminval), 0, 63))
             denom = dval * sc[g]
             off = dminval * m[g]
@@ -405,10 +415,17 @@ def quantize_q2_k(data: np.ndarray) -> np.ndarray:
         spans = maxs - mins
         max_span = float(spans.max()) if spans.size else 0.0
         max_negmin = float(np.maximum(-mins, 0.0).max()) if mins.size else 0.0
+        max_posmin = float(np.maximum(mins, 0.0).max()) if mins.size else 0.0
         # low nibble drives dl (up to 15 * d), so d = span/(3*15); high nibble
         # drives ml (up to 15 * dmin), so dmin = max_negmin/15.
         dval = max_span / (3.0 * 15.0) if max_span > 0.0 else 0.0
-        dminval = max_negmin / 15.0 if max_negmin > 0.0 else 0.0
+        if max_negmin > 0.0:
+            dminval = max_negmin / 15.0
+        elif max_posmin > 0.0:
+            # All-positive block: carry the positive minimum in -dmin*m.
+            dminval = -max_posmin / 15.0
+        else:
+            dminval = 0.0
         if max_span == 0.0:
             # Constant block: the generic formulas give d = dmin = 0, so every
             # level collapses and a positive constant round-trips to 0.0
@@ -423,6 +440,7 @@ def quantize_q2_k(data: np.ndarray) -> np.ndarray:
             _const = float(mins[0]) if mins.size else 0.0
             if _const > 0.0:
                 dval = _const / (15.0 * 3.0)
+                dminval = 0.0
             elif _const < 0.0:
                 dminval = -_const / 15.0
         d[b] = np.float16(dval)
@@ -439,7 +457,7 @@ def quantize_q2_k(data: np.ndarray) -> np.ndarray:
                 # encoded value is q = 3 with dl = 15 * d (see the note above).
                 n_dl = 15
             n_ml = 0
-            if dminval > 0.0:
+            if dminval != 0.0:
                 n_ml = int(np.clip(round(-gmin / dminval), 0, 15))
             scales[b, g] = np.uint8((n_ml << 4) | n_dl)
             dl = dval * n_dl
@@ -491,8 +509,15 @@ def quantize_q5_k(data: np.ndarray) -> np.ndarray:
         spans = maxs - mins
         max_span = float(spans.max()) if spans.size else 0.0
         max_negmin = float(np.maximum(-mins, 0.0).max()) if mins.size else 0.0
+        max_posmin = float(np.maximum(mins, 0.0).max()) if mins.size else 0.0
         dval = max_span / (31.0 * 63.0) if max_span > 0.0 else 0.0
-        dminval = max_negmin / 63.0 if max_negmin > 0.0 else 0.0
+        if max_negmin > 0.0:
+            dminval = max_negmin / 63.0
+        elif max_posmin > 0.0:
+            # All-positive block: carry the positive minimum in -dmin*m.
+            dminval = -max_posmin / 63.0
+        else:
+            dminval = 0.0
         if max_span == 0.0:
             # Constant block: see ``_k_block_scales``. A positive constant would
             # otherwise round-trip to 0.0 because the offset term cannot express
@@ -500,6 +525,7 @@ def quantize_q5_k(data: np.ndarray) -> np.ndarray:
             _const = float(mins[0]) if mins.size else 0.0
             if _const > 0.0:
                 dval = _const / 31.0
+                dminval = 0.0
             elif _const < 0.0:
                 dminval = -_const / 63.0
         d[b] = np.float16(dval)
@@ -511,7 +537,7 @@ def quantize_q5_k(data: np.ndarray) -> np.ndarray:
             gspan = float(spans[g])
             if dval > 0.0 and gspan > 0.0:
                 sc[g] = int(np.clip(round(gspan / (31.0 * dval)), 1, 63))
-            if dminval > 0.0:
+            if dminval != 0.0:
                 m[g] = int(np.clip(round(-float(mins[g]) / dminval), 0, 63))
             denom = dval * sc[g]
             off = dminval * m[g]
