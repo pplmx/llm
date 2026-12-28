@@ -1067,6 +1067,58 @@ CUSTOM_MUTATIONS: tuple[Mutation, ...] = (
             f"{PROPERTY_TESTS}/test_quant_hf_config_round13.py::test_the_published_dtype_falls_back_to_the_embedding_for_a_quantized_head",
         ),
     ),
+    # --- round 24: GPTQ/AWQ group-size and sym=False configs, PPO reward
+    # normalization, accumulation tail rescale and GPTQ per-row group scales ---
+    Mutation(
+        "gptq-group-size-divides",
+        "src/llm/quantization/gptq.py",
+        "        gs = min(self.config.group_size, self.in_features)\n        if self.config.group_size != -1 and self.in_features % gs != 0:",
+        "        gs = min(self.config.group_size, self.in_features)\n        if False:",
+        (
+            f"{PROPERTY_TESTS}/test_gptq_ppo_accum_round24.py::test_gptq_rejects_a_group_size_that_does_not_divide_in_features",
+        ),
+    ),
+    Mutation(
+        "gptq-config-sym-false-construction",
+        "src/llm/quantization/gptq.py",
+        '        if not self.sym:\n            raise NotImplementedError(\n                "Asymmetric GPTQ (sym=False) is not implemented: the quantizer and the "\n                "quantized layer only support symmetric group quantization. Use sym=True."\n            )',
+        '        if False:\n            raise NotImplementedError("Asymmetric GPTQ")',
+        (
+            f"{PROPERTY_TESTS}/test_gptq_ppo_accum_round24.py::test_gptq_and_awq_configs_reject_asymmetric_at_construction",
+        ),
+    ),
+    Mutation(
+        "awq-group-size-divides",
+        "src/llm/quantization/awq.py",
+        "        gs = min(self.config.group_size, self.in_features)\n        if self.config.group_size != -1 and self.in_features % gs != 0:",
+        "        gs = min(self.config.group_size, self.in_features)\n        if False:",
+        (
+            f"{PROPERTY_TESTS}/test_gptq_ppo_accum_round24.py::test_awq_rejects_a_group_size_that_does_not_divide_in_features",
+        ),
+    ),
+    Mutation(
+        "ppo-reward-normalization-population-std",
+        "src/llm/training/rlhf/ppo_trainer.py",
+        "            normalized = (stacked - stacked.mean()) / stacked.std(unbiased=False).clamp(min=1e-6)",
+        "            normalized = (stacked - stacked.mean()) / stacked.std().clamp(min=1e-6)",
+        (
+            f"{PROPERTY_TESTS}/test_gptq_ppo_accum_round24.py::test_ppo_reward_normalization_is_finite_for_a_single_reward",
+        ),
+    ),
+    Mutation(
+        "accum-tail-window-rescale",
+        "src/llm/training/core/engine.py",
+        "                if accum_counter != accum_steps:\n                    # Partial final window (epoch tail): every loss was scaled\n                    # by 1/accum_steps, so this step only accumulated\n                    # `accum_counter/accum_steps` of a global batch. Re-scale\n                    # the gradient to full-batch-average magnitude so the\n                    # effective learning rate does not silently drop on\n                    # partial windows.\n                    _scale = accum_steps / accum_counter\n                    for _param in self.model.parameters():\n                        if _param.grad is not None:\n                            _param.grad.mul_(_scale)",
+        "                if False:\n                    _scale = accum_steps / accum_counter\n                    for _param in self.model.parameters():\n                        if _param.grad is not None:\n                            _param.grad.mul_(_scale)",
+        (f"{PROPERTY_TESTS}/test_gptq_ppo_accum_round24.py::test_partial_tail_gradient_is_rescaled_to_full_window",),
+    ),
+    Mutation(
+        "gptq-group-scale-per-row",
+        "src/llm/quantization/gptq.py",
+        "                        cached_scale = (w_group.abs().max(dim=1)[0] / qmax).clamp(min=1e-8)  # [out_f]",
+        "                        cached_scale = (w_group.abs().max() / qmax).clamp(min=1e-8)",
+        (f"{PROPERTY_TESTS}/test_gptq_ppo_accum_round24.py::test_gptq_group_quantization_uses_per_row_scales",),
+    ),
     # --- round 23: PPO objective/loop bounds, simple-PTQ bits and GPTQ
     # asymmetric forward / act-order scales ---
     Mutation(

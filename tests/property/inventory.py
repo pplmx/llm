@@ -281,6 +281,12 @@ MANUAL_PROPERTY_COVERAGE: dict[str, str] = {
     "C-32de31f3": "tests/property/test_ppo_weights_ptq_gptq_round23.py::test_simple_ptq_rejects_a_non_8_bit_config",
     "C-1c1da0ef": "tests/property/test_ppo_weights_ptq_gptq_round23.py::test_gptq_layer_forward_rejects_asymmetric",
     "C-f1c35508": "tests/property/test_ppo_weights_ptq_gptq_round23.py::test_gptq_act_order_scales_reconstruct_weights",
+    # Round 24
+    "C-9155ec9e": "tests/property/test_gptq_ppo_accum_round24.py::test_gptq_rejects_a_group_size_that_does_not_divide_in_features",
+    "C-97f70cdc": "tests/property/test_gptq_ppo_accum_round24.py::test_gptq_and_awq_configs_reject_asymmetric_at_construction",
+    "C-9f015fbd": "tests/property/test_gptq_ppo_accum_round24.py::test_ppo_reward_normalization_is_finite_for_a_single_reward",
+    "C-4e978cee": "tests/property/test_gptq_ppo_accum_round24.py::test_partial_tail_gradient_is_rescaled_to_full_window",
+    "C-f833405c": "tests/property/test_gptq_ppo_accum_round24.py::test_gptq_group_quantization_uses_per_row_scales",
 }
 
 
