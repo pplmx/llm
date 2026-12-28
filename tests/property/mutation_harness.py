@@ -1067,6 +1067,50 @@ CUSTOM_MUTATIONS: tuple[Mutation, ...] = (
             f"{PROPERTY_TESTS}/test_quant_hf_config_round13.py::test_the_published_dtype_falls_back_to_the_embedding_for_a_quantized_head",
         ),
     ),
+    # --- round 25: PPO masked loss/KL, FP8 dead-branch guard, PTQ dtype
+    # safety, rolling loglikelihood final token and earliest stop strip ---
+    Mutation(
+        "ppo-policy-loss-masked-mean",
+        "src/llm/training/rlhf/ppo_trainer.py",
+        "        policy_loss = (torch.max(policy_loss_1, policy_loss_2) * response_window_mask).sum() / (\n            response_window_mask.sum().clamp(min=1)\n        )",
+        "        policy_loss = torch.max(policy_loss_1, policy_loss_2).mean()",
+        (f"{PROPERTY_TESTS}/test_ppo_quant_eval_round25.py::test_ppo_loss_is_normalized_over_real_response_tokens",),
+    ),
+    Mutation(
+        "ppo-approx-kl-masked-mean",
+        "src/llm/training/rlhf/ppo_trainer.py",
+        "            real_tokens = response_window_mask.sum().clamp(min=1)\n            approx_kl = ((ratio - 1) - ratio.log()).mul(response_window_mask).sum() / real_tokens\n            ratio_mean = (ratio * response_window_mask).sum() / real_tokens",
+        "            approx_kl = ((ratio - 1) - ratio.log()).mean()\n            ratio_mean = ratio.mean()",
+        (f"{PROPERTY_TESTS}/test_ppo_quant_eval_round25.py::test_ppo_approx_kl_is_a_masked_mean",),
+    ),
+    Mutation(
+        "fp8-static-dead-branch-guard",
+        "src/llm/quantization/fp8.py",
+        '        if eff.activation == "static" and name in static_names and name not in fired:',
+        "        if False:",
+        (f"{PROPERTY_TESTS}/test_ppo_quant_eval_round25.py::test_fp8_static_calibration_refuses_a_dead_branch",),
+    ),
+    Mutation(
+        "ptq-quantized-linear-dtype-safe",
+        "src/llm/quantization/ptq.py",
+        "        out = nn.functional.linear(\n            x.to(torch.float32),\n            weight,\n            self.bias.to(torch.float32) if self.bias is not None else self.bias,\n        )\n        return out.to(dtype)",
+        "        out = nn.functional.linear(x, weight, self.bias)\n        return out",
+        (f"{PROPERTY_TESTS}/test_ppo_quant_eval_round25.py::test_quantized_linear_forward_is_dtype_safe_after_cast",),
+    ),
+    Mutation(
+        "lm-eval-rolling-final-token",
+        "src/llm/evaluation/harness/lm_eval_lm.py",
+        "                if end >= len(ids):\n                    break",
+        "                if end >= len(ids) - 1:\n                    break",
+        (f"{PROPERTY_TESTS}/test_ppo_quant_eval_round25.py::test_rolling_loglikelihood_scores_the_final_token",),
+    ),
+    Mutation(
+        "lm-eval-strip-earliest-stop",
+        "src/llm/evaluation/harness/lm_eval_lm.py",
+        "        indices = [text.find(s) for s in stops if isinstance(s, str) and s]\n        occurrences = [i for i in indices if i != -1]\n        if not occurrences:\n            return text\n        return text[: min(occurrences)]",
+        "        for stop in stops:\n            if isinstance(stop, str) and stop:\n                idx = text.find(stop)\n                if idx != -1:\n                    return text[:idx]\n        return text",
+        (f"{PROPERTY_TESTS}/test_ppo_quant_eval_round25.py::test_strip_stop_strings_cuts_at_the_earliest_occurrence",),
+    ),
     # --- round 24: GPTQ/AWQ group-size and sym=False configs, PPO reward
     # normalization, accumulation tail rescale and GPTQ per-row group scales ---
     Mutation(

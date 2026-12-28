@@ -287,6 +287,12 @@ MANUAL_PROPERTY_COVERAGE: dict[str, str] = {
     "C-9f015fbd": "tests/property/test_gptq_ppo_accum_round24.py::test_ppo_reward_normalization_is_finite_for_a_single_reward",
     "C-4e978cee": "tests/property/test_gptq_ppo_accum_round24.py::test_partial_tail_gradient_is_rescaled_to_full_window",
     "C-f833405c": "tests/property/test_gptq_ppo_accum_round24.py::test_gptq_group_quantization_uses_per_row_scales",
+    # Round 25
+    "C-659db64c": "tests/property/test_ppo_quant_eval_round25.py::test_ppo_loss_is_normalized_over_real_response_tokens",
+    "C-62ac8cd6": "tests/property/test_ppo_quant_eval_round25.py::test_ppo_approx_kl_is_a_masked_mean",
+    "C-b0e1da89": "tests/property/test_ppo_quant_eval_round25.py::test_fp8_static_calibration_refuses_a_dead_branch",
+    "C-c54d4923": "tests/property/test_ppo_quant_eval_round25.py::test_quantized_linear_forward_is_dtype_safe_after_cast",
+    "C-5145c97d": "tests/property/test_ppo_quant_eval_round25.py::test_rolling_loglikelihood_scores_the_final_token",
 }
 
 
