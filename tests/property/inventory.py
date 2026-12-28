@@ -347,6 +347,12 @@ MANUAL_PROPERTY_COVERAGE: dict[str, str] = {
     "C-e95f4fdf": "tests/property/test_checkpoint_rope_eval_round34.py::test_lm_eval_strips_token_id_stop_suffix",
     "C-f5c0a49a": "tests/property/test_checkpoint_rope_eval_round34.py::test_lm_eval_strips_string_stop_and_eos_automatically",
     "C-7af33d72": "tests/property/test_checkpoint_rope_eval_round34.py::test_lm_task_predict_pads_to_global_max_length",
+    # Round 35
+    "C-e4df5660": "tests/property/test_training_loss_engine_round35.py::test_lm_loss_uses_next_token_shift",
+    "C-8b504ac8": "tests/property/test_training_loss_engine_round35.py::test_lm_task_guards_every_nonfinite_loss",
+    "C-13887243": "tests/property/test_training_loss_engine_round35.py::test_engine_empty_validation_skips_with_end_callback",
+    "C-33fdff5e": "tests/property/test_training_loss_engine_round35.py::test_epoch_lr_matches_lr_training_used",
+    "C-a72c2ff1": "tests/property/test_training_loss_engine_round35.py::test_ppo_custom_loop_honors_max_steps",
 }
 
 

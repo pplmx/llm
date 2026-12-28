@@ -1067,6 +1067,52 @@ CUSTOM_MUTATIONS: tuple[Mutation, ...] = (
             f"{PROPERTY_TESTS}/test_quant_hf_config_round13.py::test_the_published_dtype_falls_back_to_the_embedding_for_a_quantized_head",
         ),
     ),
+    # --- round 35: LM next-token shift, non-finite loss guards, empty
+    # validation, epoch LR and PPO custom-loop max_steps ---
+    Mutation(
+        "lm-next-token-shift",
+        "src/llm/training/tasks/lm_task.py",
+        '        shift_logits = logits[..., :-1, :].contiguous()\n        shift_labels = targets[..., 1:].contiguous()\n        if shift_labels.numel() == 0:\n            raise ValueError("sequence length must be > 1 for next-token language modeling")\n\n        loss = criterion(shift_logits.view(-1, shift_logits.size(-1)), shift_labels.view(-1))',
+        '        shift_logits = logits\n        shift_labels = targets\n        if shift_labels.numel() == 0:\n            raise ValueError("sequence length must be > 1 for next-token language modeling")\n\n        loss = criterion(shift_logits.view(-1, shift_logits.size(-1)), shift_labels.view(-1))',
+        (f"{PROPERTY_TESTS}/test_training_loss_engine_round35.py::test_lm_loss_uses_next_token_shift",),
+    ),
+    Mutation(
+        "lm-nonfinite-loss-guard",
+        "src/llm/training/tasks/lm_task.py",
+        "        if not torch.isfinite(loss):",
+        "        if not torch.isnan(loss):",
+        (f"{PROPERTY_TESTS}/test_training_loss_engine_round35.py::test_lm_task_guards_every_nonfinite_loss",),
+    ),
+    Mutation(
+        "distill-nonfinite-loss-guard",
+        "src/llm/training/tasks/distill_task.py",
+        "        if not torch.isfinite(loss):",
+        "        if not torch.isnan(loss):",
+        (f"{PROPERTY_TESTS}/test_training_loss_engine_round35.py::test_distill_task_guards_every_nonfinite_loss",),
+    ),
+    Mutation(
+        "engine-empty-validation-skip",
+        "src/llm/training/core/engine.py",
+        '        num_batches = len(self.val_dataloader)\n        if num_batches == 0:\n            # An empty validation split is not an error — skip validation\n            # instead of dividing by zero below.\n            self.logger.warning("Validation dataloader is empty. Skipping validation.")\n            self._run_callbacks("on_validation_end", epoch=epoch, logs={"val_loss": None})\n            return None',
+        "        num_batches = len(self.val_dataloader)",
+        (
+            f"{PROPERTY_TESTS}/test_training_loss_engine_round35.py::test_engine_empty_validation_skips_with_end_callback",
+        ),
+    ),
+    Mutation(
+        "engine-epoch-lr-after-scheduler",
+        "src/llm/training/core/engine.py",
+        "                    else:\n                        self.scheduler.step()\n\n                DistributedManager.barrier()",
+        "                    else:\n                        self.scheduler.step()\n                    epoch_lr = self.scheduler.get_last_lr()[0]\n\n                DistributedManager.barrier()",
+        (f"{PROPERTY_TESTS}/test_training_loss_engine_round35.py::test_epoch_lr_matches_lr_training_used",),
+    ),
+    Mutation(
+        "ppo-custom-loop-max-steps",
+        "src/llm/training/tasks/ppo_task.py",
+        '                if max_steps > 0 and engine.global_step >= max_steps:\n                    if engine.rank == 0:\n                        engine.logger.info(f"Reached max_steps={max_steps}; stopping PPO training.")\n                    break',
+        '                if False:\n                    if engine.rank == 0:\n                        engine.logger.info(f"Reached max_steps={max_steps}; stopping PPO training.")\n                    break',
+        (f"{PROPERTY_TESTS}/test_training_loss_engine_round35.py::test_ppo_custom_loop_honors_max_steps",),
+    ),
     # --- round 34: checkpoint retention, RoPE tensor start_pos, lm_eval
     # stop stripping and LMTask global padding ---
     Mutation(
