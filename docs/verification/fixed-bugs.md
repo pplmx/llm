@@ -31,12 +31,12 @@ uv run python tests/property/mutation_harness.py    # mutation matrix
 | Source                             | Raw       | Kept as records | Excluded    |
 | ---------------------------------- | --------- | --------------- | ----------- |
 | `scripts/verify_guards.py` guards  | 51        | 51              | 0           |
-| Git subjects starting with `fix`   | 561       | 501 code fixes  | 60 non-code |
-| `CHANGELOG.md` `### Fixed` bullets | 29 unique | 25 code entries | 4 non-code  |
+| Git subjects starting with `fix`   | 566       | 505 code fixes  | 61 non-code |
+| `CHANGELOG.md` `### Fixed` bullets | 32 unique | 28 code entries | 4 non-code  |
 
-**Total records: 535** (51 guard records `G-*`, 473 commit records `C-*`, 11 changelog-only
-records `CH-*`). Of these, **165 are `property-testable`**: all 51 guard-verified defects plus
-114 records converted from `example-guard`/`unclassified` over rounds 2-13.
+**Total records: 536** (51 guard records `G-*`, 474 commit records `C-*`, 11 changelog-only
+records `CH-*`). Of these, **170 are `property-testable`**: all 51 guard-verified defects plus
+119 records converted from `example-guard`/`unclassified` over rounds 2-14.
 
 Rules, all mechanical (implemented in `tests/property/inventory.py`):
 
@@ -45,7 +45,7 @@ Rules, all mechanical (implemented in `tests/property/inventory.py`):
    for the commit that introduced the fixed text (literal pickaxe over the source path,
    falling back to the whole tree, tolerant of whitespace reformatting, preferring a
    `fix`-subject commit, and also accepting the commit that *removed* the broken text).
-   43 of 51 guards link to a fix commit; those commits are then removed from the
+   44 of 51 guards link to a fix commit; those commits are then removed from the
    commit-only bucket so a guard-verified defect is counted once.
 2. **Fix commits**: `git log` subjects starting with `fix`, one record per commit. A commit
    that touches `src/` is a code fix; a commit that does not is non-code and is excluded
@@ -69,11 +69,11 @@ The dedup is deliberately conservative, and the residual ambiguity is real:
 - The `### Changed` and `### Security` sections are mixed work logs (features, audits,
   documentation, dependency work), not a defect index, so they are not scraped. Bug
   narratives there describe fixes that are already represented by their fix commits.
-- Guard-to-commit linkage is heuristic; 8 guards could not be linked (new or uncommitted fixes plus anchors that predate the fix in a feature/refactor commit). Those records say so in their `reason` field.
+- Guard-to-commit linkage is heuristic; 7 guards could not be linked (new or uncommitted fixes plus anchors that predate the fix in a feature/refactor commit). Those records say so in their `reason` field.
 
 ### Excluded non-code work
 
-60 fix commits touch no `src/` file. They are excluded with these reasons (a commit can
+61 fix commits touch no `src/` file. They are excluded with these reasons (a commit can
 touch several kinds, so these counts overlap):
 
 | Reason                                                                        | Commits touching that kind |
@@ -92,18 +92,18 @@ housekeeping rather than a runtime defect).
 
 | Status              | Records | Meaning                                                       |
 | ------------------- | ------- | ------------------------------------------------------------- |
-| `property-testable` | 165     | Covered by a hypothesis property or a guard's regression test |
-| `example-guard`     | 340     | An example/behavioural regression test exists; not converted  |
+| `property-testable` | 170     | Covered by a hypothesis property or a guard's regression test |
+| `example-guard`     | 336     | An example/behavioural regression test exists; not converted  |
 | `unclassified`      | 30      | No test located for the record                                |
 | `non-code`          | 0       | Excluded — see section 2; never emitted as a record           |
 
-`example-guard` is now 340 commit records whose commit shipped a regression test in the
+`example-guard` is now 336 commit records whose commit shipped a regression test in the
 same change; every guard record is mapped. `unclassified` is 19 `src/`-touching fix
 commits with no test in the tree plus the 11 unlinked changelog-only records.
 
-## 4. Property-testable defects (165)
+## 4. Property-testable defects (170)
 
-One representative test per record; 77 further test functions in the same files support
+One representative test per record; 79 further test functions in the same files support
 these entries without being individually claimed (the checker prints them as a note).
 Reproduce the list with
 `uv run --frozen python scripts/check_bug_property_registry.py --list-property-tests`.
@@ -209,7 +209,7 @@ This run also caught a latent weakness in an older test: the `pad == eos` proper
 reached its discriminating branch when hypothesis happened to draw matching ids, so the
 `eager-pad-eos-skip` mutation was GREEN on one run and RED on others. Deterministic
 `@example` cases now pin it, and the mutation is RED on every run.
-The custom mutations reconstruct the broken code from a fix commit's diff (their names say
+Round 14 added five custom mutations (`routing-fractions-width-guard`, `prefix-cache-overwrite-eviction`, `add-prefix-snapshot-blocks`, `awq-ragged-group-tail`, `early-stopping-mode-idempotent`); each was verified RED with `mutation_harness.py --only` in the round-14 worktree. The custom mutations reconstruct the broken code from a fix commit's diff (their names say
 which record they cover). Two anchors are non-unique (`lm-task-length-guards`,
 `sampling-temperature-finite`, the legacy-alias `AliasChoices` line — the first two are
 `verify_guards.py` entries); the harness replaces the first occurrence and says so in the
@@ -350,6 +350,16 @@ verdict.
 | `gptq-forward-input-dtype`         | `C-9fe6e479` | `quantization/_gptq_layer.py`     | RED     |
 | `sdpa-float-additive-mask`         | `C-9a00c90c` | `core/attn/sdpa.py`               | RED     |
 | `mlp-plugin-signature-filter`      | `C-b05bf008` | `core/transformer_block.py`       | RED     |
+
+### Custom mutations (round 14)
+
+| Mutation                          | Record       | Source file                              | Verdict |
+| --------------------------------- | ------------ | ---------------------------------------- | ------- |
+| `routing-fractions-width-guard`   | `C-bbb3a27a` | `core/moe/load_balance.py`               | RED     |
+| `prefix-cache-overwrite-eviction` | `C-d6c4e734` | `core/paged_attention/paged_kv_cache.py` | RED     |
+| `add-prefix-snapshot-blocks`      | `C-f75ad62e` | `core/paged_attention/paged_kv_cache.py` | RED     |
+| `awq-ragged-group-tail`           | `C-de58f023` | `quantization/awq.py`                    | RED     |
+| `early-stopping-mode-idempotent`  | `C-c14a56c0` | `training/core/callbacks.py`             | RED     |
 
 ### Custom mutations (round 8)
 
@@ -599,7 +609,19 @@ Round 13 converted 10 `example-guard` records; every test was mutation-checked R
 | `C-19ca2ee8` | `test_quant_hf_config_round13.py::test_the_hf_config_persists_every_bias_flag`                               | bias flags are persisted                      |
 | `C-fdc60049` | `test_quant_hf_config_round13.py::test_the_published_dtype_falls_back_to_the_embedding_for_a_quantized_head` | the published dtype survives a quantized head |
 
-The 60 non-code fix commits and 4 non-code changelog bullets are excluded, not silently
+### Round-14 additions (5 records)
+
+Round 14 converted 5 `example-guard` records; every test was mutation-checked RED.
+
+| Bug id       | New property test                                                                                        | Property asserted                                      |
+| ------------ | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| `C-bbb3a27a` | `test_moe_paged_quant_round14.py::test_routing_fractions_refuses_a_width_that_disagrees_with_the_logits` | a mismatched num_experts is refused in both directions |
+| `C-d6c4e734` | `test_moe_paged_quant_round14.py::test_an_overwrite_at_capacity_evicts_no_unrelated_entry`               | an overwrite at capacity evicts no unrelated entry     |
+| `C-f75ad62e` | `test_moe_paged_quant_round14.py::test_add_prefix_snapshots_the_callers_block_table`                     | add_prefix snapshots the caller's block table          |
+| `C-de58f023` | `test_moe_paged_quant_round14.py::test_group_quantize_dequant_quantizes_every_column_of_a_ragged_row`    | a ragged group quantizes its trailing columns          |
+| `C-c14a56c0` | `test_moe_paged_quant_round14.py::test_resolving_the_early_stopping_mode_twice_is_idempotent`            | mode resolution is idempotent                          |
+
+The 61 non-code fix commits and 4 non-code changelog bullets are excluded, not silently
 dropped: section 2 lists them and their reasons.
 
 ### Round-14 addition (1 guard)
@@ -624,18 +646,20 @@ Round 15 added `batch-stop-decodes-whole-characters`: the `batch_generate` stop 
   39 guards when the task started. Concurrent work added three (`moe-noncontiguous-reshape`,
   `prefix-cache-pins-blocks`, `stage-prefix-atomic-validation`), and the lead added four
   more from formal counterexamples (`dense-negative-start-pos`, `paged-update-single-row`,
-  `paged-layer-step-tokens`, `sampling-finite-logits`), so the generated registry holds
-  **46 guard records** and 27 unique Fixed bullets. Numbers above are as of that generation.
+  `paged-layer-step-tokens`, `sampling-finite-logits`), and later rounds added four more
+  (`disable-adalora-idempotent`, `batch-stop-decodes-whole-characters`, ...), so the generated
+  registry holds **51 guard records** and 32 unique Fixed bullets. Numbers above are as of
+  the round-14 generation.
   The checker fails with an explicit message if the guard table and the registry drift;
   regenerate with `inventory.py --write` after guard changes.
 - Guard-to-commit linkage is a heuristic (literal pickaxe, whitespace-tolerant, prefers
-  `fix` commits). 8 guards are unlinked; their records use a curated or guard-derived
+  `fix` commits). 7 guards are unlinked; their records use a curated or guard-derived
   root-cause sentence and say so in `reason`.
 - Commit records are one per fix commit and 11 released-version changelog entries stay
-  unlinked, so the 535 total is an upper bound on distinct defects.
-- Rounds 2-13 selected cheap, CPU-only, pure-function/state-machine defects. The 114
+  unlinked, so the 536 total is an upper bound on distinct defects.
+- Rounds 2-14 selected cheap, CPU-only, pure-function/state-machine defects. The 119
   converted records are those where the fix commit's diff gives a small, portable mutation;
-  the remaining 340 example-guard records are fix commits whose trigger needs HTTP, IO,
+  the remaining 336 example-guard records are fix commits whose trigger needs HTTP, IO,
   distributed collectives or a real model forward. Every guard record is mapped to a test
   (property test or the guard's own regression test) and covered by the mutation matrix.
 - Root cause/impact for commit records are extracted from the commit body's first two
@@ -670,10 +694,10 @@ uv run --frozen python scripts/check_bug_property_registry.py
 # inventory counts used above
 uv run python tests/property/inventory.py --stats
 
-# mutation matrix (51 guard + 114 custom -> RED)
+# mutation matrix (51 guard + 119 custom -> RED)
 uv run python tests/property/mutation_harness.py
 
 # raw source counts
-git log --format='%s' | awk 'tolower($0) ~ /^fix/' | wc -l                 # 561 fix commits
+git log --format='%s' | awk 'tolower($0) ~ /^fix/' | wc -l                 # 566 fix commits
 grep -c 'Guard(' scripts/verify_guards.py                                  # 51 guards
 ```

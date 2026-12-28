@@ -1067,6 +1067,48 @@ CUSTOM_MUTATIONS: tuple[Mutation, ...] = (
             f"{PROPERTY_TESTS}/test_quant_hf_config_round13.py::test_the_published_dtype_falls_back_to_the_embedding_for_a_quantized_head",
         ),
     ),
+    # --- round 14: MoE routing, prefix cache, AWQ grouping and early stopping ---
+    Mutation(
+        "routing-fractions-width-guard",
+        "src/llm/core/moe/load_balance.py",
+        '    if gate_logits.shape[1] != num_experts:\n        raise ValueError(f"gate_logits experts ({gate_logits.shape[1]}) != num_experts ({num_experts})")\n    prob = torch.softmax(gate_logits, dim=-1)\n    idx = prob.argmax(dim=-1)',
+        "    prob = torch.softmax(gate_logits, dim=-1)\n    idx = prob.argmax(dim=-1)",
+        (
+            f"{PROPERTY_TESTS}/test_moe_paged_quant_round14.py::test_routing_fractions_refuses_a_width_that_disagrees_with_the_logits",
+        ),
+    ),
+    Mutation(
+        "prefix-cache-overwrite-eviction",
+        "src/llm/core/paged_attention/paged_kv_cache.py",
+        "        if prefix_hash not in self.cache and len(self.cache) >= self.max_prefixes:",
+        "        if len(self.cache) >= self.max_prefixes:",
+        (f"{PROPERTY_TESTS}/test_moe_paged_quant_round14.py::test_an_overwrite_at_capacity_evicts_no_unrelated_entry",),
+    ),
+    Mutation(
+        "add-prefix-snapshot-blocks",
+        "src/llm/core/paged_attention/paged_kv_cache.py",
+        "        block_ids = list(block_ids)\n",
+        "",
+        (f"{PROPERTY_TESTS}/test_moe_paged_quant_round14.py::test_add_prefix_snapshots_the_callers_block_table",),
+    ),
+    Mutation(
+        "awq-ragged-group-tail",
+        "src/llm/quantization/awq.py",
+        "    dequant = torch.zeros_like(w)\n    for s in range(0, in_f, effective_group_size):\n        e = min(s + effective_group_size, in_f)",
+        "    dequant = torch.zeros_like(w)\n    for s in range(0, in_f - (in_f % effective_group_size), effective_group_size):\n        e = s + effective_group_size",
+        (
+            f"{PROPERTY_TESTS}/test_moe_paged_quant_round14.py::test_group_quantize_dequant_quantizes_every_column_of_a_ragged_row",
+        ),
+    ),
+    Mutation(
+        "early-stopping-mode-idempotent",
+        "src/llm/training/core/callbacks.py",
+        '        if self.mode == "min" or (self.mode == "auto" and "loss" in self.monitor):\n            self.monitor_op = operator.lt\n            self.min_delta = -self._min_delta\n            return\n        self.monitor_op = operator.gt\n        self.min_delta = self._min_delta',
+        '        if self.mode == "min" or (self.mode == "auto" and "loss" in self.monitor):\n            self.monitor_op = operator.lt\n            self.min_delta *= -1\n            return\n        self.monitor_op = operator.gt',
+        (
+            f"{PROPERTY_TESTS}/test_moe_paged_quant_round14.py::test_resolving_the_early_stopping_mode_twice_is_idempotent",
+        ),
+    ),
 )
 
 

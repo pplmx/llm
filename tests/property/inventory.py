@@ -221,6 +221,12 @@ MANUAL_PROPERTY_COVERAGE: dict[str, str] = {
     "C-caadede8": "tests/property/test_quant_hf_config_round13.py::test_the_hf_config_persists_the_sliding_window",
     "C-19ca2ee8": "tests/property/test_quant_hf_config_round13.py::test_the_hf_config_persists_every_bias_flag",
     "C-fdc60049": "tests/property/test_quant_hf_config_round13.py::test_the_published_dtype_falls_back_to_the_embedding_for_a_quantized_head",
+    # Round 14
+    "C-bbb3a27a": "tests/property/test_moe_paged_quant_round14.py::test_routing_fractions_refuses_a_width_that_disagrees_with_the_logits",
+    "C-d6c4e734": "tests/property/test_moe_paged_quant_round14.py::test_an_overwrite_at_capacity_evicts_no_unrelated_entry",
+    "C-f75ad62e": "tests/property/test_moe_paged_quant_round14.py::test_add_prefix_snapshots_the_callers_block_table",
+    "C-de58f023": "tests/property/test_moe_paged_quant_round14.py::test_group_quantize_dequant_quantizes_every_column_of_a_ragged_row",
+    "C-c14a56c0": "tests/property/test_moe_paged_quant_round14.py::test_resolving_the_early_stopping_mode_twice_is_idempotent",
 }
 
 
