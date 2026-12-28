@@ -558,3 +558,35 @@ def test_compose_binds_the_same_host_the_guard_validates():
     """Compose must pass 0.0.0.0, matching the image's ENV default."""
     # Comparing the configured value, not binding a socket.
     assert _compose()["services"]["llm"]["environment"]["LLM_SERVING_HOST"] == "0.0.0.0"  # noqa: S104
+
+
+# --- non-ASCII header values must not crash the auth dependency -------------
+
+
+def test_get_api_key_non_ascii_x_api_key_is_403_not_type_error(set_api_key):  # noqa: ARG001
+    """A client-supplied non-ASCII credential must be rejected, not crash.
+
+    HTTP headers arrive as latin-1 strings; ``hmac.compare_digest`` raises
+    ``TypeError`` for non-ASCII ``str`` operands, so such a request produced a
+    500 instead of the documented 403 ``unauthorized``.
+    """
+    with pytest.raises(APIError) as exc_info:
+        _run(api.get_api_key(api_key_header_value="s\u00e9cret", auth_header=None))
+    assert exc_info.value.status_code == 403
+    assert exc_info.value.code == ErrorCode.UNAUTHORIZED.value
+
+
+def test_get_api_key_non_ascii_bearer_is_403_not_type_error(set_api_key):  # noqa: ARG001
+    with pytest.raises(APIError) as exc_info:
+        _run(api.get_api_key(api_key_header_value=None, auth_header="Bearer s\u00e9cret"))
+    assert exc_info.value.status_code == 403
+    assert exc_info.value.code == ErrorCode.UNAUTHORIZED.value
+
+
+def test_get_api_key_non_ascii_configured_key_matches_itself():
+    original = api.config.api_key
+    api.config.api_key = "s\u00e9cret-key"
+    try:
+        assert _run(api.get_api_key(api_key_header_value="s\u00e9cret-key", auth_header=None)) == "s\u00e9cret-key"
+    finally:
+        api.config.api_key = original

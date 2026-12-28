@@ -31,6 +31,21 @@ def _extract_bearer_token(auth_header: str | None) -> str | None:
     return None
 
 
+def _credentials_match(provided: str, expected: str) -> bool:
+    """Constant-time comparison that accepts non-ASCII header values.
+
+    ``hmac.compare_digest`` raises ``TypeError`` for ``str`` arguments holding
+    non-ASCII characters (HTTP headers are decoded as latin-1 by ASGI), so a
+    credential containing e.g. ``"é"`` crashed the auth dependency with a 500
+    instead of answering 401/403. Comparing UTF-8 bytes handles every header
+    value and keeps the constant-time guarantee.
+    """
+    return hmac.compare_digest(
+        provided.encode("utf-8", "surrogatepass"),
+        expected.encode("utf-8", "surrogatepass"),
+    )
+
+
 async def get_api_key(
     api_key_header_value: str | None = Security(api_key_header),
     auth_header: str | None = Security(authorization_header),
@@ -50,12 +65,12 @@ async def get_api_key(
 
     expected = _config.api_key
     # Check X-API-Key header first.
-    if api_key_header_value is not None and hmac.compare_digest(api_key_header_value, expected):
+    if api_key_header_value is not None and _credentials_match(api_key_header_value, expected):
         return api_key_header_value
 
     # Check Bearer token.
     bearer = _extract_bearer_token(auth_header)
-    if bearer is not None and hmac.compare_digest(bearer, expected):
+    if bearer is not None and _credentials_match(bearer, expected):
         return bearer
 
     raise APIError(ErrorCode.UNAUTHORIZED, "Could not validate credentials")

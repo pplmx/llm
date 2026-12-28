@@ -935,3 +935,62 @@ def test_the_endpoint_honours_max_completion_tokens(client):
     )
     # And it must actually bound the output, not be the default 50.
     assert current_usage < 50, f"max_completion_tokens=2 looks ignored; generated {current_usage} tokens"
+
+
+@pytest.mark.quick
+def test_generate_stream_sse_frames_split_multiline_payloads(monkeypatch):
+    """A streamed chunk containing a newline must stay one SSE event.
+
+    ``data: {payload}\\n\\n`` put the text after the newline on a bare line
+    with no field prefix, so an SSE client (and the OpenAI helpers) dropped
+    it: measuring the round trip showed ``"line1\\nline2"`` arriving as
+    ``"line1"``. Per the SSE spec the payload is split into one ``data:``
+    line per logical line and re-joined by the receiver with ``\\n``.
+    """
+    import asyncio
+    from unittest.mock import MagicMock
+
+    import llm.serving.routers.generate as generate_module
+    from llm.serving.config import ServingConfig
+    from llm.serving.schemas import GenerationRequest
+
+    mock = MagicMock()
+    mock.stream.return_value = iter(["line1\nline2", "tail"])
+    monkeypatch.setattr(generate_module, "generation_service", mock)
+    monkeypatch.setattr(generate_module, "inference_semaphore", None)
+    monkeypatch.setattr(generate_module, "config", ServingConfig(request_timeout=30.0))
+
+    async def _collect():
+        return [
+            chunk
+            async for chunk in generate_module._sse_frames(
+                generate_module._stream_generator(GenerationRequest(prompt="hi", max_new_tokens=5))
+            )
+        ]
+
+    frames = asyncio.run(_collect())
+    raw = "".join(frames)
+
+    # Reconstruct what an SSE client sees: events are blank-line separated,
+    # consecutive data lines in one event join with a newline.
+    events: list[str] = []
+    for block in raw.rstrip("\n").split("\n\n"):
+        data_lines = [line.removeprefix("data: ") for line in block.split("\n") if line.startswith("data: ")]
+        events.append("\n".join(data_lines))
+    assert events[-1] == "[DONE]"
+    assert "".join(events[:-1]) == "line1\nline2tail", f"SSE round trip lost text: {events!r}"
+
+
+@pytest.mark.quick
+def test_batch_generate_over_window_same_400_as_generate(client):
+    """``/batch_generate`` must apply the same context-window pre-check as
+    ``/generate``: without it an over-window batch row reached the eager
+    backend, which silently tail-truncated the prompt and answered 200 while
+    the identical single-prompt request got a clean 400."""
+    # StubTokenizer.encode -> fixed 3 tokens; 3 + 14 = 17 > model window 16.
+    payload = {"prompts": ["hello"], "max_new_tokens": 14}
+    single = client.post("/generate", json={"prompt": "hello", "max_new_tokens": 14})
+    batch = client.post("/batch_generate", json=payload)
+    assert single.status_code == 400, single.text
+    assert batch.status_code == 400, batch.text
+    assert "context window" in batch.text

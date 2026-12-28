@@ -443,3 +443,73 @@ def test_no_usage_chunk_unless_requested(client, body):
 
     assert not [f for f in frames if f.get("usage") is not None], "an unrequested usage chunk was sent"
     assert all(f["choices"] for f in frames), "every chunk should carry a choice when usage is not requested"
+
+
+# --- streaming must honour the request's sampling knobs --------------------
+
+
+@pytest.mark.quick
+def test_responses_stream_forwards_top_p(monkeypatch):
+    """``top_p`` on a streamed /v1/responses request must reach the backend.
+
+    The non-streaming handler forwarded it but the stream generator only
+    accepted temperature, so a streamed request silently sampled with the
+    default nucleus parameter.
+    """
+    import asyncio
+
+    import llm.serving.routers.responses as responses_module
+    from llm.serving.config import ServingConfig
+
+    captured: dict = {}
+
+    def fake_stream(**kwargs):
+        captured.update(kwargs)
+        yield "a"
+
+    monkeypatch.setattr(responses_module, "_sync_stream_generate", fake_stream)
+    monkeypatch.setattr(responses_module, "_validate_stream_request", lambda *a, **k: None)
+    monkeypatch.setattr(responses_module, "inference_semaphore", None)
+    request = _schema().ResponsesRequest(input="hi", max_output_tokens=5, top_p=0.3, stream=True)
+    config = ServingConfig(request_timeout=5.0)
+
+    async def _call_route():
+        from fastapi.responses import StreamingResponse
+
+        response = await responses_module.create_response(request, config_=config, _api_key="test-key")
+        assert isinstance(response, StreamingResponse)
+        return [chunk async for chunk in response.body_iterator]
+
+    asyncio.run(_call_route())
+    assert captured.get("top_p") == 0.3
+
+
+@pytest.mark.quick
+def test_responses_stream_backend_failure_emits_response_failed(monkeypatch):
+    """A mid-stream backend exception must produce the API's terminal
+    ``response.failed`` event instead of escaping and truncating the stream."""
+    import asyncio
+
+    import llm.serving.routers.responses as responses_module
+    from llm.serving.config import ServingConfig
+
+    def bad_stream(**_kwargs):
+        yield "hello"
+        raise RuntimeError("backend exploded")
+
+    monkeypatch.setattr(responses_module, "_sync_stream_generate", bad_stream)
+    monkeypatch.setattr(responses_module, "config", ServingConfig(request_timeout=5.0))
+    monkeypatch.setattr(responses_module, "inference_semaphore", None)
+    request = _schema().ResponsesRequest(input="hi", max_output_tokens=5, stream=True)
+
+    async def _collect():
+        return [
+            chunk
+            async for chunk in responses_module._responses_stream_generator(
+                request=request, prompt="hi", max_output_tokens=5, temperature=1.0
+            )
+        ]
+
+    chunks = asyncio.run(_collect())
+    assert chunks[-1].startswith("event: response.failed\n"), chunks[-1]
+    assert '"RuntimeError"' not in chunks[-1], "must not leak the exception class name"

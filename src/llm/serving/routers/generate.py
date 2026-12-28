@@ -547,7 +547,14 @@ async def _sse_frames(payloads: AsyncGenerator[str]) -> AsyncGenerator[str]:
     end-of-stream.
     """
     async for payload in payloads:
-        yield f"data: {payload}\n\n"
+        # SSE frames are line-oriented: a bare newline inside ``payload`` ends
+        # the field and makes the rest of the text a separate (usually ignored)
+        # line, so a streamed token containing ``\n`` lost everything after it.
+        # Emit one ``data:`` line per logical line; per the SSE spec a receiver
+        # joins them back with ``\n``.
+        normalized = payload.replace("\r\n", "\n").replace("\r", "\n")
+        lines = normalized.split("\n")
+        yield "".join(f"data: {line}\n" for line in lines) + "\n"
     yield "data: [DONE]\n\n"
 
 
@@ -640,6 +647,14 @@ async def batch_generate_text(
     _api_key: Annotated[str, Depends(get_api_key)],
 ) -> BatchGenerationResponse:
     """Generate text for a batch of prompts in one call."""
+    # Mirror the per-prompt pre-checks of /generate and /v1/completions: without
+    # them an over-window batch row reached the eager backend, which silently
+    # tail-truncated the prompt and returned 200 instead of the clean 400 the
+    # single-prompt route gives for the identical payload.
+    for prompt in request.prompts:
+        _validate_prompt_encodable(prompt)
+        _validate_generation_bounds(prompt, request.max_new_tokens)
+    _validate_queue_has_capacity()
     timer = metrics.request_timer(endpoint="batch_generate")
     with timer as t:
         try:

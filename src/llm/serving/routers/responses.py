@@ -271,6 +271,7 @@ async def create_response(
                 prompt=prompt,
                 max_output_tokens=max_output_tokens,
                 temperature=temperature,
+                top_p=request.top_p,
                 logits_processor=_processor,
             ),
             media_type="text/event-stream",
@@ -360,6 +361,7 @@ async def _responses_stream_generator(
     prompt: str,
     max_output_tokens: int,
     temperature: float,
+    top_p: float | None = None,
     logits_processor: Any = None,
 ) -> AsyncGenerator[str]:
     """Stream the Responses API event sequence.
@@ -460,64 +462,81 @@ async def _responses_stream_generator(
     # all ran simultaneously regardless of ``max_concurrent_requests`` and a
     # stalled backend held each one indefinitely.
     timeout_s = config.request_timeout if config is not None else 60.0
-    try:
-        # The semaphore is held for the whole stream, so the configured limit
-        # caps how many generations run at once, exactly as on the other
-        # streaming routes.
-        async with inference_semaphore or _null_cm():
-            with metrics.track_inflight():
-                iterator = _sync_stream_generate(
-                    prompt=prompt,
-                    max_new_tokens=max_output_tokens,
-                    temperature=temperature,
-                    logits_processor=logits_processor,
-                )
-                # ``_drive_sync_iterator`` is an ASYNC GENERATOR wrapping the sync one (it
-                # closes the sync generator when the consumer abandons it, releasing the
-                # engine's KV slot). Awaiting it raises "'async_generator' object can't be
-                # awaited" -- it must be consumed with ``async for``.
-                async_chunks = _drive_sync_iterator(iterator)
-                while True:
-                    try:
-                        async with asyncio.timeout(timeout_s):
-                            token = await async_chunks.__anext__()
-                    except StopAsyncIteration:
-                        break
-                    except TimeoutError:
-                        # No token for the whole window: abort this stream. SSE
-                        # has already started, so the client learns about it
-                        # through the ``response.failed`` event below.
-                        failed = True
-                        break
-                    text += token
-                    token_count += _token_count(token)
-                    yield _sse(
-                        {
-                            "type": "response.output_text.delta",
-                            "sequence_number": sequence,
-                            "item_id": item_id,
-                            "output_index": 0,
-                            "content_index": 0,
-                            "delta": token,
-                        }
+    failure_status: int | None = None
+    with metrics.request_timer(endpoint="responses") as t:
+        try:
+            # The semaphore is held for the whole stream, so the configured limit
+            # caps how many generations run at once, exactly as on the other
+            # streaming routes.
+            async with inference_semaphore or _null_cm():
+                with metrics.track_inflight():
+                    iterator = _sync_stream_generate(
+                        prompt=prompt,
+                        max_new_tokens=max_output_tokens,
+                        temperature=temperature,
+                        top_p=top_p,
+                        logits_processor=logits_processor,
                     )
-                    sequence += 1
-    except TimeoutError:
-        failed = True
-    finally:
-        if iterator is not None:
-            with contextlib.suppress(Exception):
-                iterator.close()
+                    # ``_drive_sync_iterator`` is an ASYNC GENERATOR wrapping the sync one (it
+                    # closes the sync generator when the consumer abandons it, releasing the
+                    # engine's KV slot). Awaiting it raises "'async_generator' object can't be
+                    # awaited" -- it must be consumed with ``async for``.
+                    async_chunks = _drive_sync_iterator(iterator)
+                    while True:
+                        try:
+                            async with asyncio.timeout(timeout_s):
+                                token = await async_chunks.__anext__()
+                        except StopAsyncIteration:
+                            break
+                        except TimeoutError:
+                            # No token for the whole window: abort this stream. SSE
+                            # has already started, so the client learns about it
+                            # through the ``response.failed`` event below.
+                            failed = True
+                            failure_status = 504
+                            break
+                        text += token
+                        token_count += _token_count(token)
+                        yield _sse(
+                            {
+                                "type": "response.output_text.delta",
+                                "sequence_number": sequence,
+                                "item_id": item_id,
+                                "output_index": 0,
+                                "content_index": 0,
+                                "delta": token,
+                            }
+                        )
+                        sequence += 1
+        except TimeoutError:
+            failed = True
+            failure_status = 504
+        except Exception:
+            # A backend failure mid-stream must end with the API's defined terminal
+            # event, exactly like chat/completions/generate emit an in-band error
+            # frame. Letting it escape kills the SSE connection mid-response (the
+            # client sees a truncated 200 stream, not ``response.failed``).
+            logger.exception("Error in responses stream generation")
+            failed = True
+            failure_status = 500
+        finally:
+            if iterator is not None:
+                with contextlib.suppress(Exception):
+                    iterator.close()
 
-    if failed:
-        yield _sse(
-            {
-                "type": "response.failed",
-                "sequence_number": sequence,
-                "response": snapshots("failed", [], text, token_count),
-            }
-        )
-        return
+        if failed:
+            t.set_status(failure_status or 500)
+            metrics.observe_tokens(endpoint="responses", token_count=token_count)
+            yield _sse(
+                {
+                    "type": "response.failed",
+                    "sequence_number": sequence,
+                    "response": snapshots("failed", [], text, token_count),
+                }
+            )
+            return
+
+        t.set_status(200)
 
     truncated = token_count >= max_output_tokens
     final_status = "incomplete" if truncated else "completed"
