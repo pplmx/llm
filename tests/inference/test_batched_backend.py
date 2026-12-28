@@ -315,6 +315,41 @@ def test_the_backend_forwards_the_processor_onto_the_engine_request():
     )
 
 
+@pytest.mark.quick
+def test_batched_backend_rejects_use_cache_false():
+    """``use_cache=False`` must be refused, not silently ignored.
+
+    ``BatchedGenerationBackend`` builds a ``GenerationRequest`` without a
+    ``use_cache`` field and the continuous-batching engine always forwards
+    ``use_cache=True``, so the knob was silently dropped: a caller asking for
+    the no-cache path got a cached decode. The backend now rejects the request
+    up front on both entry points, before it reaches the engine.
+    """
+    recorded: list = []
+
+    class _SentinelEngine:
+        def stream_request(self, request):
+            recorded.append(request)
+            yield ""
+
+        def batch_generate_requests(self, requests):
+            recorded.extend(requests)
+            return ["" for _ in requests]
+
+    backend = BatchedGenerationBackend(_SentinelEngine())  # type: ignore[arg-type]
+    config = GenerationConfig(max_new_tokens=2, temperature=0.0, use_cache=False)
+
+    with pytest.raises(ValueError, match="use_cache=False") as stream_error:
+        list(backend.stream(model=None, tokenizer=None, prompt="hi", config=config))  # type: ignore[arg-type]
+    assert "KV cache" in str(stream_error.value)
+
+    with pytest.raises(ValueError, match="use_cache=False") as batch_error:
+        backend.batch_generate(model=None, tokenizer=None, prompts=["a"], config=config)  # type: ignore[arg-type]
+    assert "KV cache" in str(batch_error.value)
+
+    assert recorded == [], "a rejected no-cache request must not reach the continuous-batching engine"
+
+
 # --- the two backends must agree on logit_bias KEY TYPES -------------------
 #
 # `GenerationConfig.logit_bias` was annotated `dict[int, float]` while the

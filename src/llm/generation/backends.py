@@ -148,6 +148,15 @@ class BatchedGenerationBackend(GenerationBackend):
     def __init__(self, engine: ContinuousBatchingEngine):
         self.engine = engine
 
+    @staticmethod
+    def _require_cache_enabled(config: GenerationConfig) -> None:
+        if config.use_cache is False:
+            raise ValueError(
+                "BatchedGenerationBackend requires the KV cache: ContinuousBatchingEngine "
+                "always runs with use_cache=True and cannot serve use_cache=False. "
+                "Use the eager or speculative backend, or keep use_cache=True."
+            )
+
     @override
     def stream(
         self,
@@ -160,6 +169,7 @@ class BatchedGenerationBackend(GenerationBackend):
     ) -> Generator[str]:
         from llm.serving.schemas import GenerationRequest
 
+        self._require_cache_enabled(config)
         request = GenerationRequest(
             request_id=request_id,
             prompt=prompt,
@@ -191,6 +201,7 @@ class BatchedGenerationBackend(GenerationBackend):
     ) -> list[str]:
         from llm.serving.schemas import GenerationRequest
 
+        self._require_cache_enabled(config)
         requests = [
             GenerationRequest(
                 prompt=prompt,
