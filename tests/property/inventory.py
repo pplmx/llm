@@ -365,6 +365,12 @@ MANUAL_PROPERTY_COVERAGE: dict[str, str] = {
     "C-9be98d9b": "tests/property/test_gen_parity_masks_round37.py::test_mask_undecodable_logits_pins_tail_to_neg_inf",
     "C-aad2a56a": "tests/property/test_gen_parity_masks_round37.py::test_batch_generate_truncates_before_penalties",
     "C-7bba7f44": "tests/property/test_gen_parity_masks_round37.py::test_lm_eval_generate_until_stops_on_string_until",
+    # Round 38
+    "C-990537e8": "tests/property/test_peft_compat_round38.py::test_load_peft_uses_weights_only_safe_loader",
+    "C-abb4ab54": "tests/property/test_peft_compat_round38.py::test_rope_theta_reads_nested_rope_parameters",
+    "C-0808884d": "tests/property/test_peft_compat_round38.py::test_save_pretrained_persists_use_glu",
+    "C-55866cc8": "tests/property/test_peft_compat_round38.py::test_save_pretrained_persists_norm_first",
+    "C-d300d464": "tests/property/test_peft_compat_round38.py::test_save_pretrained_persists_learned_positional_encoding",
 }
 
 

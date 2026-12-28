@@ -35,8 +35,8 @@ uv run python tests/property/mutation_harness.py    # mutation matrix
 | `CHANGELOG.md` `### Fixed` bullets | 32 unique | 28 code entries | 4 non-code  |
 
 **Total records: 542** (51 guard records `G-*`, 480 commit records `C-*`, 11 changelog-only
-records `CH-*`). Of these, **285 are `property-testable`**: all 51 guard-verified defects plus
-234 records converted from `example-guard`/`unclassified` over rounds 2-37.
+records `CH-*`). Of these, **290 are `property-testable`**: all 51 guard-verified defects plus
+239 records converted from `example-guard`/`unclassified` over rounds 2-38.
 
 Rules, all mechanical (implemented in `tests/property/inventory.py`):
 
@@ -92,16 +92,16 @@ housekeeping rather than a runtime defect).
 
 | Status              | Records | Meaning                                                       |
 | ------------------- | ------- | ------------------------------------------------------------- |
-| `property-testable` | 285     | Covered by a hypothesis property or a guard's regression test |
-| `example-guard`     | 227     | An example/behavioural regression test exists; not converted  |
+| `property-testable` | 290     | Covered by a hypothesis property or a guard's regression test |
+| `example-guard`     | 222     | An example/behavioural regression test exists; not converted  |
 | `unclassified`      | 30      | No test located for the record                                |
 | `non-code`          | 0       | Excluded — see section 2; never emitted as a record           |
 
-`example-guard` is now 227 commit records whose commit shipped a regression test in the
+`example-guard` is now 222 commit records whose commit shipped a regression test in the
 same change; every guard record is mapped. `unclassified` is 19 `src/`-touching fix
 commits with no test in the tree plus the 11 unlinked changelog-only records.
 
-## 4. Property-testable defects (285)
+## 4. Property-testable defects (290)
 
 One representative test per record; 99 further test functions in the same files support
 these entries without being individually claimed (the checker prints them as a note).
@@ -897,6 +897,18 @@ Round 37 converted 5 `example-guard` records; every test was mutation-checked RE
 | `C-aad2a56a` | `test_gen_parity_masks_round37.py::test_batch_generate_truncates_before_penalties`                         | batch prompts truncate before generated_ids are seeded               |
 | `C-7bba7f44` | `test_gen_parity_masks_round37.py::test_lm_eval_generate_until_stops_on_string_until`                      | lm_eval generate_until stops on string until entries                 |
 
+### Round-38 additions (5 records)
+
+Round 38 converted 5 `example-guard` records; every test was mutation-checked RED.
+
+| Bug id       | New property test                                                                        | Property asserted                                                            |
+| ------------ | ---------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `C-990537e8` | `test_peft_compat_round38.py::test_load_peft_uses_weights_only_safe_loader`              | PEFT checkpoints load with weights_only and refuse safe-loader incompatibles |
+| `C-abb4ab54` | `test_peft_compat_round38.py::test_rope_theta_reads_nested_rope_parameters`              | nested rope_parameters.rope_theta is preferred                               |
+| `C-0808884d` | `test_peft_compat_round38.py::test_save_pretrained_persists_use_glu`                     | save_pretrained persists the actual use_glu flag                             |
+| `C-55866cc8` | `test_peft_compat_round38.py::test_save_pretrained_persists_norm_first`                  | save_pretrained persists norm_first                                          |
+| `C-d300d464` | `test_peft_compat_round38.py::test_save_pretrained_persists_learned_positional_encoding` | save_pretrained persists pos_encoding_learned                                |
+
 The 61 non-code fix commits and 4 non-code changelog bullets are excluded, not silently
 dropped: section 2 lists them and their reasons.
 
@@ -935,7 +947,7 @@ Round 15 added `batch-stop-decodes-whole-characters`: the `batch_generate` stop 
   unlinked, so the 542 total is an upper bound on distinct defects.
 - Rounds 2-14 selected cheap, CPU-only, pure-function/state-machine defects. The 119
   converted records are those where the fix commit's diff gives a small, portable mutation;
-  the remaining 227 example-guard records are fix commits whose trigger needs HTTP, IO,
+  the remaining 222 example-guard records are fix commits whose trigger needs HTTP, IO,
   distributed collectives or a real model forward. Every guard record is mapped to a test
   (property test or the guard's own regression test) and covered by the mutation matrix.
 - Root cause/impact for commit records are extracted from the commit body's first two

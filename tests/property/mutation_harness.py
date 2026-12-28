@@ -1067,6 +1067,50 @@ CUSTOM_MUTATIONS: tuple[Mutation, ...] = (
             f"{PROPERTY_TESTS}/test_quant_hf_config_round13.py::test_the_published_dtype_falls_back_to_the_embedding_for_a_quantized_head",
         ),
     ),
+    # --- round 38: PEFT safe weights_only load, nested rope_theta, and
+    # persisted use_glu / norm_first / pos_encoding_learned flags ---
+    Mutation(
+        "peft-load-weights-only",
+        "src/llm/core/peft/checkpoint.py",
+        '    payload = torch.load(in_path, weights_only=True, map_location="cpu")',
+        '    payload = torch.load(in_path, weights_only=False, map_location="cpu")',
+        (f"{PROPERTY_TESTS}/test_peft_compat_round38.py::test_load_peft_uses_weights_only_safe_loader",),
+    ),
+    Mutation(
+        "compat-rope-theta-nested",
+        "src/llm/compat/weight_mapping.py",
+        '    parameters = hf_config.get("rope_parameters")\n    if isinstance(parameters, dict):\n        nested = parameters.get("rope_theta")\n        if nested is not None:\n            return float(nested)\n    flat = hf_config.get("rope_theta")',
+        '    flat = hf_config.get("rope_theta")',
+        (f"{PROPERTY_TESTS}/test_peft_compat_round38.py::test_rope_theta_reads_nested_rope_parameters",),
+    ),
+    Mutation(
+        "publisher-persist-use-glu",
+        "src/llm/compat/hf_publisher.py",
+        '    use_glu = bool(getattr(mlp0, "use_glu", True))',
+        "    use_glu = True",
+        (f"{PROPERTY_TESTS}/test_peft_compat_round38.py::test_save_pretrained_persists_use_glu",),
+    ),
+    Mutation(
+        "publisher-persist-norm-first",
+        "src/llm/compat/hf_publisher.py",
+        '    norm_first = bool(getattr(model, "norm_first", True))',
+        "    norm_first = True",
+        (f"{PROPERTY_TESTS}/test_peft_compat_round38.py::test_save_pretrained_persists_norm_first",),
+    ),
+    Mutation(
+        "publisher-persist-learned-pe",
+        "src/llm/compat/hf_publisher.py",
+        '    pos_encoding_learned = bool(getattr(model.embedding_layer.positional_encoding, "learned", False))',
+        "    pos_encoding_learned = False",
+        (f"{PROPERTY_TESTS}/test_peft_compat_round38.py::test_save_pretrained_persists_learned_positional_encoding",),
+    ),
+    Mutation(
+        "compat-config-flags",
+        "src/llm/compat/weight_mapping.py",
+        '        "use_glu": hf_config.get("use_glu", True),',
+        '        "use_glu": True,',
+        (f"{PROPERTY_TESTS}/test_peft_compat_round38.py::test_config_mapping_honors_persisted_flags",),
+    ),
     # --- round 37: speculative context truncation, filtered acceptance,
     # undecodable tail mask, batch truncation order and lm_eval string stops ---
     Mutation(
