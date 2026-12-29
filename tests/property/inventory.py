@@ -450,6 +450,12 @@ MANUAL_PROPERTY_COVERAGE: dict[str, str] = {
     "C-6e085275": "tests/property/test_hash_tokcount_marker_stop_round51.py::test_token_count_counts_special_marker_as_one",
     "C-d8181047": "tests/property/test_hash_tokcount_marker_stop_round51.py::test_batch_generate_stop_path_assembles_multibyte_text",
     "C-77fd3342": "tests/property/test_hash_tokcount_marker_stop_round51.py::test_slot_allocator_exhaustion_raises_no_free_slots",
+    # Round 52
+    "C-6072cd89": "tests/property/test_paged_prefix_zero_envelope_round52.py::test_paged_engine_disables_dense_prefix_shortcut",
+    "C-124273cd": "tests/property/test_paged_prefix_zero_envelope_round52.py::test_paged_path_does_not_populate_dense_prefix_cache",
+    "C-0c28fa2c": "tests/property/test_paged_prefix_zero_envelope_round52.py::test_zero_stage_is_recorded_and_cross_stage_load_rejected",
+    "C-0e2a5a64": "tests/property/test_paged_prefix_zero_envelope_round52.py::test_unknown_path_returns_envelope_with_request_id",
+    "C-6a856751": "tests/property/test_paged_prefix_zero_envelope_round52.py::test_compile_if_requested_compiles_on_cpu",
 }
 
 

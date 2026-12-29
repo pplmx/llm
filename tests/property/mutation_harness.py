@@ -1067,6 +1067,51 @@ CUSTOM_MUTATIONS: tuple[Mutation, ...] = (
             f"{PROPERTY_TESTS}/test_quant_hf_config_round13.py::test_the_published_dtype_falls_back_to_the_embedding_for_a_quantized_head",
         ),
     ),
+    # --- round 52: paged prefix shortcut/write, ZeRO stage, framework error
+    # envelope and CPU compile ---
+    Mutation(
+        "paged-prefix-shortcut-disabled",
+        "src/llm/serving/batch_engine.py",
+        "                use_prefix_shortcut = self.prefix_cache is not None and self.paged_kv_cache is None",
+        "                use_prefix_shortcut = self.prefix_cache is not None",
+        (
+            f"{PROPERTY_TESTS}/test_paged_prefix_zero_envelope_round52.py::test_paged_engine_disables_dense_prefix_shortcut",
+        ),
+    ),
+    Mutation(
+        "paged-path-dense-prefix-write-disabled",
+        "src/llm/serving/batch_engine.py",
+        "            if (\n                self.prefix_cache\n                and self.paged_kv_cache is None\n                and len(seq.generated_ids) == 1\n                and not inputs.prefix_full_hits[i]\n            ):",
+        "            if (\n                self.prefix_cache\n                and len(seq.generated_ids) == 1\n                and not inputs.prefix_full_hits[i]\n            ):",
+        (
+            f"{PROPERTY_TESTS}/test_paged_prefix_zero_envelope_round52.py::test_paged_path_does_not_populate_dense_prefix_cache",
+        ),
+    ),
+    Mutation(
+        "zero-stage-recorded-and-validated",
+        "src/llm/training/distributed/zero.py",
+        '            "zero_stage": getattr(self, "_stage", 1),',
+        '            "zero_stage": 1,',
+        (
+            f"{PROPERTY_TESTS}/test_paged_prefix_zero_envelope_round52.py::test_zero_stage_is_recorded_and_cross_stage_load_rejected",
+        ),
+    ),
+    Mutation(
+        "framework-http-exception-envelope",
+        "src/llm/serving/errors.py",
+        "    @app.exception_handler(StarletteHTTPException)",
+        "    from fastapi import HTTPException as _FastAPIHTTPException\n    @app.exception_handler(_FastAPIHTTPException)",
+        (
+            f"{PROPERTY_TESTS}/test_paged_prefix_zero_envelope_round52.py::test_unknown_path_returns_envelope_with_request_id",
+        ),
+    ),
+    Mutation(
+        "compile-model-on-cpu",
+        "src/llm/serving/loader.py",
+        "    if not config.compile_model:\n        return model\n    # The previous version refused to compile on CPU",
+        '    if not config.compile_model:\n        return model\n    if config.device == "cpu":\n        return model\n    # The previous version refused to compile on CPU',
+        (f"{PROPERTY_TESTS}/test_paged_prefix_zero_envelope_round52.py::test_compile_if_requested_compiles_on_cpu",),
+    ),
     # --- round 51: 4-byte token hashing, tokenizer-aware counts, marker counts,
     # multi-byte stop decoding and KV-slot backpressure ---
     Mutation(

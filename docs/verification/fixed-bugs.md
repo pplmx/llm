@@ -35,8 +35,8 @@ uv run python tests/property/mutation_harness.py    # mutation matrix
 | `CHANGELOG.md` `### Fixed` bullets | 32 unique | 28 code entries | 4 non-code  |
 
 **Total records: 542** (51 guard records `G-*`, 480 commit records `C-*`, 11 changelog-only
-records `CH-*`). Of these, **356 are `property-testable`**: all 51 guard-verified defects plus
-305 records converted from `example-guard`/`unclassified` over rounds 2-51.
+records `CH-*`). Of these, **361 are `property-testable`**: all 51 guard-verified defects plus
+310 records converted from `example-guard`/`unclassified` over rounds 2-52.
 
 Rules, all mechanical (implemented in `tests/property/inventory.py`):
 
@@ -92,16 +92,16 @@ housekeeping rather than a runtime defect).
 
 | Status              | Records | Meaning                                                       |
 | ------------------- | ------- | ------------------------------------------------------------- |
-| `property-testable` | 356     | Covered by a hypothesis property or a guard's regression test |
-| `example-guard`     | 156     | An example/behavioural regression test exists; not converted  |
+| `property-testable` | 361     | Covered by a hypothesis property or a guard's regression test |
+| `example-guard`     | 151     | An example/behavioural regression test exists; not converted  |
 | `unclassified`      | 30      | No test located for the record                                |
 | `non-code`          | 0       | Excluded — see section 2; never emitted as a record           |
 
-`example-guard` is now 156 commit records whose commit shipped a regression test in the
+`example-guard` is now 151 commit records whose commit shipped a regression test in the
 same change; every guard record is mapped. `unclassified` is 19 `src/`-touching fix
 commits with no test in the tree plus the 11 unlinked changelog-only records.
 
-## 4. Property-testable defects (356)
+## 4. Property-testable defects (361)
 
 One representative test per record; 99 further test functions in the same files support
 these entries without being individually claimed (the checker prints them as a note).
@@ -969,6 +969,18 @@ Round 43 converted 5 `example-guard` records; every test was mutation-checked RE
 | `C-469fcf5d` | `test_runtime_checkpoint_data_round43.py::test_resume_rejects_mismatched_model_config`                     | resume rejects a stored model_config that differs from the run       |
 | `C-9d894624` | `test_runtime_checkpoint_data_round43.py::test_resume_structural_mismatch_raises_not_scratch`              | state-dict shape mismatch raises instead of restarting from scratch  |
 
+### Round-52 additions (5 records)
+
+Round 52 converted 5 `example-guard` records; every test was mutation-checked RED.
+
+| Bug id       | New property test                                                                                       | Property asserted                                                         |
+| ------------ | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `C-6072cd89` | `test_paged_prefix_zero_envelope_round52.py::test_paged_engine_disables_dense_prefix_shortcut`          | paged path never consults the dense prefix shortcut                       |
+| `C-124273cd` | `test_paged_prefix_zero_envelope_round52.py::test_paged_path_does_not_populate_dense_prefix_cache`      | paged path never writes unreachable dense SlotPrefixCache entries         |
+| `C-0c28fa2c` | `test_paged_prefix_zero_envelope_round52.py::test_zero_stage_is_recorded_and_cross_stage_load_rejected` | shards record zero_stage and cross-stage load raises                      |
+| `C-0e2a5a64` | `test_paged_prefix_zero_envelope_round52.py::test_unknown_path_returns_envelope_with_request_id`        | framework 404s carry the canonical envelope with not_found and request_id |
+| `C-6a856751` | `test_paged_prefix_zero_envelope_round52.py::test_compile_if_requested_compiles_on_cpu`                 | compile_model=True compiles on CPU and forwards compile_mode              |
+
 ### Round-51 additions (5 records)
 
 Round 51 converted 5 `example-guard` records; every test was mutation-checked RED.
@@ -1104,7 +1116,7 @@ Round 15 added `batch-stop-decodes-whole-characters`: the `batch_generate` stop 
   unlinked, so the 542 total is an upper bound on distinct defects.
 - Rounds 2-14 selected cheap, CPU-only, pure-function/state-machine defects. The 119
   converted records are those where the fix commit's diff gives a small, portable mutation;
-  the remaining 156 example-guard records are fix commits whose trigger needs HTTP, IO,
+  the remaining 151 example-guard records are fix commits whose trigger needs HTTP, IO,
   distributed collectives or a real model forward. Every guard record is mapped to a test
   (property test or the guard's own regression test) and covered by the mutation matrix.
 - Root cause/impact for commit records are extracted from the commit body's first two
