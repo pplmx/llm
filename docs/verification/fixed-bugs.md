@@ -35,8 +35,8 @@ uv run python tests/property/mutation_harness.py    # mutation matrix
 | `CHANGELOG.md` `### Fixed` bullets | 32 unique | 28 code entries | 4 non-code  |
 
 **Total records: 542** (51 guard records `G-*`, 480 commit records `C-*`, 11 changelog-only
-records `CH-*`). Of these, **361 are `property-testable`**: all 51 guard-verified defects plus
-310 records converted from `example-guard`/`unclassified` over rounds 2-52.
+records `CH-*`). Of these, **366 are `property-testable`**: all 51 guard-verified defects plus
+315 records converted from `example-guard`/`unclassified` over rounds 2-53.
 
 Rules, all mechanical (implemented in `tests/property/inventory.py`):
 
@@ -92,16 +92,16 @@ housekeeping rather than a runtime defect).
 
 | Status              | Records | Meaning                                                       |
 | ------------------- | ------- | ------------------------------------------------------------- |
-| `property-testable` | 361     | Covered by a hypothesis property or a guard's regression test |
-| `example-guard`     | 151     | An example/behavioural regression test exists; not converted  |
+| `property-testable` | 366     | Covered by a hypothesis property or a guard's regression test |
+| `example-guard`     | 146     | An example/behavioural regression test exists; not converted  |
 | `unclassified`      | 30      | No test located for the record                                |
 | `non-code`          | 0       | Excluded — see section 2; never emitted as a record           |
 
-`example-guard` is now 151 commit records whose commit shipped a regression test in the
+`example-guard` is now 146 commit records whose commit shipped a regression test in the
 same change; every guard record is mapped. `unclassified` is 19 `src/`-touching fix
 commits with no test in the tree plus the 11 unlinked changelog-only records.
 
-## 4. Property-testable defects (361)
+## 4. Property-testable defects (366)
 
 One representative test per record; 99 further test functions in the same files support
 these entries without being individually claimed (the checker prints them as a note).
@@ -969,6 +969,18 @@ Round 43 converted 5 `example-guard` records; every test was mutation-checked RE
 | `C-469fcf5d` | `test_runtime_checkpoint_data_round43.py::test_resume_rejects_mismatched_model_config`                     | resume rejects a stored model_config that differs from the run       |
 | `C-9d894624` | `test_runtime_checkpoint_data_round43.py::test_resume_structural_mismatch_raises_not_scratch`              | state-dict shape mismatch raises instead of restarting from scratch  |
 
+### Round-53 additions (5 records)
+
+Round 53 converted 5 `example-guard` records; every test was mutation-checked RED.
+
+| Bug id       | New property test                                                                               | Property asserted                                                               |
+| ------------ | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `C-49dec555` | `test_cli_middleware_loader_round53.py::test_serve_cli_rejects_missing_config_path`             | an explicit missing/directory --config exits non-zero with a message            |
+| `C-06d58ca1` | `test_cli_middleware_loader_round53.py::test_serve_cli_hands_config_to_the_app`                 | main(config) applies the resolved config so the served app sees it              |
+| `C-8d958143` | `test_cli_middleware_loader_round53.py::test_413_sends_complete_envelope_response`              | the 413 sends start+body with matching length in the error-envelope shape       |
+| `C-0d838934` | `test_cli_middleware_loader_round53.py::test_load_training_checkpoint_detects_bare_module_blob` | a bare nn.Module blob is detected and returned as model_obj                     |
+| `C-5fc41675` | `test_cli_middleware_loader_round53.py::test_load_training_checkpoint_strips_orig_mod_prefix`   | legacy _orig_mod. compile prefix is stripped from loaded checkpoint state dicts |
+
 ### Round-52 additions (5 records)
 
 Round 52 converted 5 `example-guard` records; every test was mutation-checked RED.
@@ -1116,7 +1128,7 @@ Round 15 added `batch-stop-decodes-whole-characters`: the `batch_generate` stop 
   unlinked, so the 542 total is an upper bound on distinct defects.
 - Rounds 2-14 selected cheap, CPU-only, pure-function/state-machine defects. The 119
   converted records are those where the fix commit's diff gives a small, portable mutation;
-  the remaining 151 example-guard records are fix commits whose trigger needs HTTP, IO,
+  the remaining 146 example-guard records are fix commits whose trigger needs HTTP, IO,
   distributed collectives or a real model forward. Every guard record is mapped to a test
   (property test or the guard's own regression test) and covered by the mutation matrix.
 - Root cause/impact for commit records are extracted from the commit body's first two

@@ -456,6 +456,12 @@ MANUAL_PROPERTY_COVERAGE: dict[str, str] = {
     "C-0c28fa2c": "tests/property/test_paged_prefix_zero_envelope_round52.py::test_zero_stage_is_recorded_and_cross_stage_load_rejected",
     "C-0e2a5a64": "tests/property/test_paged_prefix_zero_envelope_round52.py::test_unknown_path_returns_envelope_with_request_id",
     "C-6a856751": "tests/property/test_paged_prefix_zero_envelope_round52.py::test_compile_if_requested_compiles_on_cpu",
+    # Round 53
+    "C-49dec555": "tests/property/test_cli_middleware_loader_round53.py::test_serve_cli_rejects_missing_config_path",
+    "C-06d58ca1": "tests/property/test_cli_middleware_loader_round53.py::test_serve_cli_hands_config_to_the_app",
+    "C-8d958143": "tests/property/test_cli_middleware_loader_round53.py::test_413_sends_complete_envelope_response",
+    "C-0d838934": "tests/property/test_cli_middleware_loader_round53.py::test_load_training_checkpoint_detects_bare_module_blob",
+    "C-5fc41675": "tests/property/test_cli_middleware_loader_round53.py::test_load_training_checkpoint_strips_orig_mod_prefix",
 }
 
 

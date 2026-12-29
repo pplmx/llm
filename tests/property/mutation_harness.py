@@ -1067,6 +1067,47 @@ CUSTOM_MUTATIONS: tuple[Mutation, ...] = (
             f"{PROPERTY_TESTS}/test_quant_hf_config_round13.py::test_the_published_dtype_falls_back_to_the_embedding_for_a_quantized_head",
         ),
     ),
+    # --- round 53: CLI config validation/apply, 413 framing, bare module blob
+    # and legacy compile-prefix stripping ---
+    Mutation(
+        "cli-serve-config-path-required",
+        "src/llm/serving/cli.py",
+        '        resolved = Path(config_path)\n        if not resolved.is_file():\n            typer.echo(\n                f"Error: serving config not found: {config_path}. Check the --config value.",\n                err=True,\n            )\n            raise typer.Exit(code=1)\n        cfg = ServingConfig.from_yaml(resolved)',
+        "        cfg = ServingConfig.from_yaml(Path(config_path))",
+        (f"{PROPERTY_TESTS}/test_cli_middleware_loader_round53.py::test_serve_cli_rejects_missing_config_path",),
+    ),
+    Mutation(
+        "cli-serve-apply-config",
+        "src/llm/serving/cli.py",
+        "    _api.apply_config(config)",
+        "    pass",
+        (f"{PROPERTY_TESTS}/test_cli_middleware_loader_round53.py::test_serve_cli_hands_config_to_the_app",),
+    ),
+    Mutation(
+        "middleware-413-send-body",
+        "src/llm/serving/middleware.py",
+        '        await send({"type": "http.response.body", "body": body})',
+        "        pass",
+        (f"{PROPERTY_TESTS}/test_cli_middleware_loader_round53.py::test_413_sends_complete_envelope_response",),
+    ),
+    Mutation(
+        "loader-detect-bare-module-blob",
+        "src/llm/serving/loader.py",
+        '        if isinstance(obj, torch.nn.Module):\n            logger.info("Loading bare quantized model blob from %s", ckpt_path)\n            return TrainingCheckpoint(\n                path=ckpt_path,\n                model_state=obj.state_dict(),\n                model_obj=obj,\n            )',
+        "        if False:\n            return TrainingCheckpoint(path=ckpt_path, model_state=obj.state_dict(), model_obj=obj)",
+        (
+            f"{PROPERTY_TESTS}/test_cli_middleware_loader_round53.py::test_load_training_checkpoint_detects_bare_module_blob",
+        ),
+    ),
+    Mutation(
+        "loader-strip-orig-mod-prefix",
+        "src/llm/serving/loader.py",
+        '        model_state=_strip_compile_prefix(payload["model_state"]),',
+        '        model_state=payload["model_state"],',
+        (
+            f"{PROPERTY_TESTS}/test_cli_middleware_loader_round53.py::test_load_training_checkpoint_strips_orig_mod_prefix",
+        ),
+    ),
     # --- round 52: paged prefix shortcut/write, ZeRO stage, framework error
     # envelope and CPU compile ---
     Mutation(
