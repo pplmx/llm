@@ -420,6 +420,12 @@ MANUAL_PROPERTY_COVERAGE: dict[str, str] = {
     "C-1ecbd3a3": "tests/property/test_engine_serving_peft_round46.py::test_folded_prefix_tuning_yields_no_parameters",
     "C-a4646ac3": "tests/property/test_engine_serving_peft_round46.py::test_mla_attention_scale_is_inverse_sqrt_head_dim",
     "C-b02e0cba": "tests/property/test_engine_serving_peft_round46.py::test_lora_merge_while_disabled_is_noop_and_round_trips",
+    # Round 47
+    "C-16cacf76": "tests/property/test_distill_peft_quant_eval_round47.py::test_distill_build_model_does_not_leak_global_rng",
+    "C-173e8afa": "tests/property/test_distill_peft_quant_eval_round47.py::test_prefix_tuning_parameters_follow_base_device_and_dtype",
+    "C-1e448a68": "tests/property/test_distill_peft_quant_eval_round47.py::test_gptq_quantized_layer_accepts_half_input",
+    "C-f42daedb": "tests/property/test_distill_peft_quant_eval_round47.py::test_logit_bias_accepts_int_and_str_keys",
+    "C-851fbf0b": "tests/property/test_distill_peft_quant_eval_round47.py::test_rolling_loglikelihood_scores_whole_document",
 }
 
 

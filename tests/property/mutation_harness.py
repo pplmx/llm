@@ -1067,6 +1067,49 @@ CUSTOM_MUTATIONS: tuple[Mutation, ...] = (
             f"{PROPERTY_TESTS}/test_quant_hf_config_round13.py::test_the_published_dtype_falls_back_to_the_embedding_for_a_quantized_head",
         ),
     ),
+    # --- round 47: distill RNG scoping, prefix device/dtype, quantized upcast,
+    # logit_bias keys and rolling loglikelihood windows ---
+    Mutation(
+        "distill-build-model-rng-fork",
+        "src/llm/training/tasks/distill_task.py",
+        "        with torch.random.fork_rng(devices=[]):\n            torch.manual_seed(_STUDENT_SEED)\n            student = ModelFactory.from_config(self.config.model)\n            teacher = self._build_teacher()\n",
+        "        torch.manual_seed(_STUDENT_SEED)\n        student = ModelFactory.from_config(self.config.model)\n        teacher = self._build_teacher()\n",
+        (
+            f"{PROPERTY_TESTS}/test_distill_peft_quant_eval_round47.py::test_distill_build_model_does_not_leak_global_rng",
+        ),
+    ),
+    Mutation(
+        "prefix-tuning-device-dtype",
+        "src/llm/core/prefix_tuning.py",
+        "        device = first_param.device\n        dtype = first_param.dtype",
+        "        device = None\n        dtype = None",
+        (
+            f"{PROPERTY_TESTS}/test_distill_peft_quant_eval_round47.py::test_prefix_tuning_parameters_follow_base_device_and_dtype",
+        ),
+    ),
+    Mutation(
+        "gptq-layer-input-upcast",
+        "src/llm/quantization/_gptq_layer.py",
+        "            x.to(torch.float32),",
+        "            x,",
+        (f"{PROPERTY_TESTS}/test_distill_peft_quant_eval_round47.py::test_gptq_quantized_layer_accepts_half_input",),
+    ),
+    Mutation(
+        "generation-request-logit-bias-keys",
+        "src/llm/serving/schemas.py",
+        '    logit_bias: dict[int | str, float] | None = Field(\n        None,\n        description="OpenAI-compatible per-token additive bias. JSON keys are token ids (as strings); int keys are accepted too, for programmatic callers.",\n    )\n    stream: bool = Field(False, description="Whether to use streaming output (SSE).")',
+        '    logit_bias: dict[str, float] | None = Field(\n        None,\n        description="OpenAI-compatible per-token additive bias. JSON keys are token ids (as strings); int keys are accepted too, for programmatic callers.",\n    )\n    stream: bool = Field(False, description="Whether to use streaming output (SSE).")',
+        (f"{PROPERTY_TESTS}/test_distill_peft_quant_eval_round47.py::test_logit_bias_accepts_int_and_str_keys",),
+    ),
+    Mutation(
+        "rolling-loglikelihood-window-overlap",
+        "src/llm/evaluation/harness/lm_eval_lm.py",
+        "                start = end - 1  # overlap one context token for the next window",
+        "                start = end",
+        (
+            f"{PROPERTY_TESTS}/test_distill_peft_quant_eval_round47.py::test_rolling_loglikelihood_scores_whole_document",
+        ),
+    ),
     # --- round 46: TensorBoard degrade, context window guard, folded prefix
     # params, attention scaling and LoRA disabled merge/root wrapper ---
     Mutation(
