@@ -1067,6 +1067,49 @@ CUSTOM_MUTATIONS: tuple[Mutation, ...] = (
             f"{PROPERTY_TESTS}/test_quant_hf_config_round13.py::test_the_published_dtype_falls_back_to_the_embedding_for_a_quantized_head",
         ),
     ),
+    # --- round 57: mixed-batch KV decode, MLA mask collapse, GGUF fsync,
+    # K-quant positive blocks and EarlyStopping resume ---
+    Mutation(
+        "kv-cache-decode-start-pos-flatten",
+        "src/llm/core/kv_cache.py",
+        "            start_pos = start_pos.reshape(-1)",
+        "            pass",
+        (
+            f"{PROPERTY_TESTS}/test_kvcache_mla_gguf_earlystop_round57.py::test_kv_cache_decode_writes_only_each_slots_own_position",
+        ),
+    ),
+    Mutation(
+        "mla-mask-last-real-query-row",
+        "src/llm/core/attn/mla.py",
+        "            row_has_visible = ~flat.all(dim=-1)  # [B, S_q]\n            q_idx = torch.arange(flat.shape[1], device=flat.device)\n            last_real = (q_idx.unsqueeze(0) * row_has_visible).max(dim=-1).values  # [B]\n            view = flat[torch.arange(flat.shape[0], device=flat.device), last_real]  # [B, S_k]",
+        "            view = flat[:, -1, :]  # [B, S_k]",
+        (
+            f"{PROPERTY_TESTS}/test_kvcache_mla_gguf_earlystop_round57.py::test_mla_latent_attention_uses_real_last_query_row",
+        ),
+    ),
+    Mutation(
+        "gguf-writer-fsync-before-rename",
+        "src/llm/export/gguf/writer.py",
+        '    with tmp.open("rb+") as f, contextlib.suppress(OSError):\n        os.fsync(f.fileno())',
+        '    with tmp.open("rb+") as f, contextlib.suppress(OSError):\n        pass',
+        (f"{PROPERTY_TESTS}/test_kvcache_mla_gguf_earlystop_round57.py::test_gguf_writer_fsyncs_before_rename",),
+    ),
+    Mutation(
+        "k-quant-positive-constant-block",
+        "src/llm/export/gguf/quant.py",
+        "        if value > 0.0:\n            return value / 15.0, 0.0, spans",
+        "        if value > 0.0:\n            return 0.0, 0.0, spans",
+        (f"{PROPERTY_TESTS}/test_kvcache_mla_gguf_earlystop_round57.py::test_k_quant_positive_block_roundtrips",),
+    ),
+    Mutation(
+        "early-stopping-restore-patience",
+        "src/llm/training/core/callbacks.py",
+        '        stored = state.get("early_stopping")\n        if stored is None:\n            return\n        self._resumed = True\n        self.wait = int(stored.get("wait", self.wait))\n        self.stopped_epoch = int(stored.get("stopped_epoch", self.stopped_epoch))\n        if stored.get("best_value") is not None:\n            self.best_value = stored["best_value"]',
+        '        stored = state.get("early_stopping")\n        if stored is None:\n            return\n        self._resumed = True',
+        (
+            f"{PROPERTY_TESTS}/test_kvcache_mla_gguf_earlystop_round57.py::test_early_stopping_persists_patience_across_resume",
+        ),
+    ),
     # --- round 56: validation-error JSON safety, rank-gated PEFT/dedup writes,
     # RoPE pre-seed and FSDP knob forwarding ---
     Mutation(

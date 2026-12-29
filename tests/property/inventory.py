@@ -479,6 +479,12 @@ MANUAL_PROPERTY_COVERAGE: dict[str, str] = {
     "C-562befed": "tests/property/test_errors_dedup_peft_export_fsdp_round56.py::test_dedup_nonzero_rank_does_not_persist_hashes",
     "C-4aba3077": "tests/property/test_errors_dedup_peft_export_fsdp_round56.py::test_torchscript_export_preseed_rope_cache",
     "C-0c39ab6f": "tests/property/test_errors_dedup_peft_export_fsdp_round56.py::test_engine_forwards_fsdp_knobs_to_wrapper",
+    # Round 57
+    "C-157ecdf6": "tests/property/test_kvcache_mla_gguf_earlystop_round57.py::test_kv_cache_decode_writes_only_each_slots_own_position",
+    "C-1d6d7bfe": "tests/property/test_kvcache_mla_gguf_earlystop_round57.py::test_mla_latent_attention_uses_real_last_query_row",
+    "C-10ddd93e": "tests/property/test_kvcache_mla_gguf_earlystop_round57.py::test_gguf_writer_fsyncs_before_rename",
+    "C-20b4fbfd": "tests/property/test_kvcache_mla_gguf_earlystop_round57.py::test_k_quant_positive_block_roundtrips",
+    "C-09aacd08": "tests/property/test_kvcache_mla_gguf_earlystop_round57.py::test_early_stopping_persists_patience_across_resume",
 }
 
 
