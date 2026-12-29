@@ -1067,6 +1067,47 @@ CUSTOM_MUTATIONS: tuple[Mutation, ...] = (
             f"{PROPERTY_TESTS}/test_quant_hf_config_round13.py::test_the_published_dtype_falls_back_to_the_embedding_for_a_quantized_head",
         ),
     ),
+    # --- round 55: corpus cycling, chat first token, empty JSONL warning,
+    # scheduler lock and prefix-cache invalidation ---
+    Mutation(
+        "engine-cycle-exhausted-corpus-reset",
+        "src/llm/training/core/engine.py",
+        '                    reset()\n                    data_iter = iter(self.dataloader)\n                    try:\n                        batch = next(data_iter)\n                    except StopIteration:\n                        raise RuntimeError("streaming corpus is empty; nothing to train on") from None',
+        "                    data_iter = iter(self.dataloader)\n                    batch = next(data_iter)",
+        (
+            f"{PROPERTY_TESTS}/test_corpus_chat_jsonl_locks_round55.py::test_iter_training_batches_cycles_exhausted_streaming_corpus",
+        ),
+    ),
+    Mutation(
+        "chat-stream-keeps-prompt-prefix-token",
+        "src/llm/serving/routers/chat.py",
+        "                        # Count the decoded tokens, not the SSE chunk — with\n                        # ``stop`` sequences the backend yields several tokens\n                        # through its stop buffer as one multi-token chunk.\n                        token_count += _token_count(token)",
+        "                        if prompt.startswith(token):\n                            continue\n                        token_count += _token_count(token)",
+        (
+            f"{PROPERTY_TESTS}/test_corpus_chat_jsonl_locks_round55.py::test_chat_stream_does_not_drop_prompt_prefix_token",
+        ),
+    ),
+    Mutation(
+        "sft-dataset-empty-file-warns",
+        "src/llm/data/datasets/sft.py",
+        '            logger.warning(\n                f"Parsed 0 usable examples from {self.file_path}: every row was skipped "\n                "(non-object JSON rows, missing instruction/input/output keys, or responses already at "\n                "max_seq_len). Training cannot start from this file."\n            )',
+        "            pass",
+        (f"{PROPERTY_TESTS}/test_corpus_chat_jsonl_locks_round55.py::test_sft_dataset_warns_when_every_row_skipped",),
+    ),
+    Mutation(
+        "scheduler-get-sequence-lock",
+        "src/llm/serving/scheduler.py",
+        "        with self._lock:\n            for s in self.running:\n                if s.request_id == request_id:\n                    return s\n            for s in self.waiting:\n                if s.request_id == request_id:\n                    return s\n            return None",
+        "        for s in self.running:\n            if s.request_id == request_id:\n                return s\n        for s in self.waiting:\n            if s.request_id == request_id:\n                return s\n        return None",
+        (f"{PROPERTY_TESTS}/test_corpus_chat_jsonl_locks_round55.py::test_scheduler_get_sequence_takes_internal_lock",),
+    ),
+    Mutation(
+        "batch-engine-invalidate-prefix-on-release",
+        "src/llm/serving/batch_engine.py",
+        "        if self.prefix_cache is not None:\n            # The slot is back in the free pool; a later request may reuse it\n            # and overwrite the cached K/V. A leftover prefix entry would\n            # replay stale/in-flight K/V on a prompt match.\n            self.prefix_cache.invalidate_for_slot(slot)",
+        "        if self.prefix_cache is not None:\n            pass",
+        (f"{PROPERTY_TESTS}/test_corpus_chat_jsonl_locks_round55.py::test_kv_slot_release_invalidates_prefix_cache",),
+    ),
     # --- round 54: sklearn F1, engine KV-window bounds, stream error message
     # and atomic quantize save ---
     Mutation(

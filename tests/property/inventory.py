@@ -467,6 +467,12 @@ MANUAL_PROPERTY_COVERAGE: dict[str, str] = {
     "C-5d78ba60": "tests/property/test_f1_engine_error_atomic_round54.py::test_generation_bounds_reads_backend_engine_window",
     "C-7a08029f": "tests/property/test_f1_engine_error_atomic_round54.py::test_stream_generator_error_hides_exception_class_and_counts_partial_tokens",
     "C-5a556d5c": "tests/property/test_f1_engine_error_atomic_round54.py::test_atomic_save_leaves_loadable_output_and_no_tmp",
+    # Round 55
+    "C-3833765e": "tests/property/test_corpus_chat_jsonl_locks_round55.py::test_iter_training_batches_cycles_exhausted_streaming_corpus",
+    "C-29ab1369": "tests/property/test_corpus_chat_jsonl_locks_round55.py::test_chat_stream_does_not_drop_prompt_prefix_token",
+    "C-37984e81": "tests/property/test_corpus_chat_jsonl_locks_round55.py::test_sft_dataset_warns_when_every_row_skipped",
+    "C-f8231df7": "tests/property/test_corpus_chat_jsonl_locks_round55.py::test_scheduler_get_sequence_takes_internal_lock",
+    "C-c7ab648a": "tests/property/test_corpus_chat_jsonl_locks_round55.py::test_kv_slot_release_invalidates_prefix_cache",
 }
 
 
