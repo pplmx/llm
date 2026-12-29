@@ -1067,6 +1067,47 @@ CUSTOM_MUTATIONS: tuple[Mutation, ...] = (
             f"{PROPERTY_TESTS}/test_quant_hf_config_round13.py::test_the_published_dtype_falls_back_to_the_embedding_for_a_quantized_head",
         ),
     ),
+    # --- round 46: TensorBoard degrade, context window guard, folded prefix
+    # params, attention scaling and LoRA disabled merge/root wrapper ---
+    Mutation(
+        "tensorboard-logger-degrade",
+        "src/llm/training/core/callbacks.py",
+        "            try:\n                self.writer = self._make_writer(log_path)\n            except ImportError:",
+        "            if True:\n                self.writer = self._make_writer(log_path)\n            if False:",
+        (
+            f"{PROPERTY_TESTS}/test_engine_serving_peft_round46.py::test_tensorboard_logger_degrades_when_tensorboard_missing",
+        ),
+    ),
+    Mutation(
+        "serving-add-request-context-guard",
+        "src/llm/serving/batch_engine.py",
+        "        if len(input_ids) + request.max_new_tokens > budget:",
+        "        if False:",
+        (f"{PROPERTY_TESTS}/test_engine_serving_peft_round46.py::test_add_request_rejects_over_context_generation",),
+    ),
+    Mutation(
+        "prefix-tuning-folded-skip",
+        "src/llm/core/prefix_tuning.py",
+        '            if not hasattr(module, "prefix_small"):\n                # Folded (prefix_small + reparam MLPs removed); no trainable\n                # prefix parameters remain to collect.\n                continue\n',
+        "",
+        (f"{PROPERTY_TESTS}/test_engine_serving_peft_round46.py::test_folded_prefix_tuning_yields_no_parameters",),
+    ),
+    Mutation(
+        "mla-attention-scale-inverse-sqrt",
+        "src/llm/core/attn/mla.py",
+        "        self.scale = 1 / math.sqrt(self.head_dim)",
+        "        self.scale = math.sqrt(self.head_dim)",
+        (f"{PROPERTY_TESTS}/test_engine_serving_peft_round46.py::test_mla_attention_scale_is_inverse_sqrt_head_dim",),
+    ),
+    Mutation(
+        "lora-merge-while-disabled-noop",
+        "src/llm/core/lora.py",
+        '        if getattr(self, "_original_scaling", None) is not None:\n            # A disabled adapter contributes nothing, so there is no active\n            # delta to fold. Treat merge as a no-op and keep the disable\n            # snapshot intact for a later enable.\n            return',
+        "        if False:\n            return",
+        (
+            f"{PROPERTY_TESTS}/test_engine_serving_peft_round46.py::test_lora_merge_while_disabled_is_noop_and_round_trips",
+        ),
+    ),
     # --- round 45: auth byte compare, flash block kwargs, streaming window tail,
     # PEFT shape check and periodic-eval state persistence ---
     Mutation(

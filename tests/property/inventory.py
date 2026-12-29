@@ -414,6 +414,12 @@ MANUAL_PROPERTY_COVERAGE: dict[str, str] = {
     "C-dd66718c": "tests/property/test_auth_flash_stream_peft_round45.py::test_streaming_window_tail_is_not_discarded",
     "C-6e1383b3": "tests/property/test_auth_flash_stream_peft_round45.py::test_load_peft_shape_mismatch_names_param_and_shapes",
     "C-f8631071": "tests/property/test_auth_flash_stream_peft_round45.py::test_evaluation_callback_persists_last_eval_step",
+    # Round 46
+    "C-35db34f0": "tests/property/test_engine_serving_peft_round46.py::test_tensorboard_logger_degrades_when_tensorboard_missing",
+    "C-14206a44": "tests/property/test_engine_serving_peft_round46.py::test_add_request_rejects_over_context_generation",
+    "C-1ecbd3a3": "tests/property/test_engine_serving_peft_round46.py::test_folded_prefix_tuning_yields_no_parameters",
+    "C-a4646ac3": "tests/property/test_engine_serving_peft_round46.py::test_mla_attention_scale_is_inverse_sqrt_head_dim",
+    "C-b02e0cba": "tests/property/test_engine_serving_peft_round46.py::test_lora_merge_while_disabled_is_noop_and_round_trips",
 }
 
 
