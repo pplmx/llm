@@ -35,8 +35,8 @@ uv run python tests/property/mutation_harness.py    # mutation matrix
 | `CHANGELOG.md` `### Fixed` bullets | 32 unique | 28 code entries | 4 non-code  |
 
 **Total records: 542** (51 guard records `G-*`, 480 commit records `C-*`, 11 changelog-only
-records `CH-*`). Of these, **389 are `property-testable`**: all 51 guard-verified defects plus
-338 records converted from `example-guard`/`unclassified` over rounds 2-58.
+records `CH-*`). Of these, **394 are `property-testable`**: all 51 guard-verified defects plus
+343 records converted from `example-guard`/`unclassified` over rounds 2-59.
 
 Rules, all mechanical (implemented in `tests/property/inventory.py`):
 
@@ -92,16 +92,16 @@ housekeeping rather than a runtime defect).
 
 | Status              | Records | Meaning                                                       |
 | ------------------- | ------- | ------------------------------------------------------------- |
-| `property-testable` | 389     | Covered by a hypothesis property or a guard's regression test |
-| `example-guard`     | 123     | An example/behavioural regression test exists; not converted  |
+| `property-testable` | 394     | Covered by a hypothesis property or a guard's regression test |
+| `example-guard`     | 118     | An example/behavioural regression test exists; not converted  |
 | `unclassified`      | 30      | No test located for the record                                |
 | `non-code`          | 0       | Excluded — see section 2; never emitted as a record           |
 
-`example-guard` is now 123 commit records whose commit shipped a regression test in the
+`example-guard` is now 118 commit records whose commit shipped a regression test in the
 same change; every guard record is mapped. `unclassified` is 19 `src/`-touching fix
 commits with no test in the tree plus the 11 unlinked changelog-only records.
 
-## 4. Property-testable defects (389)
+## 4. Property-testable defects (394)
 
 One representative test per record; 99 further test functions in the same files support
 these entries without being individually claimed (the checker prints them as a note).
@@ -969,6 +969,18 @@ Round 43 converted 5 `example-guard` records; every test was mutation-checked RE
 | `C-469fcf5d` | `test_runtime_checkpoint_data_round43.py::test_resume_rejects_mismatched_model_config`                     | resume rejects a stored model_config that differs from the run       |
 | `C-9d894624` | `test_runtime_checkpoint_data_round43.py::test_resume_structural_mismatch_raises_not_scratch`              | state-dict shape mismatch raises instead of restarting from scratch  |
 
+### Round-59 additions (5 records)
+
+Round 59 converted 5 `example-guard` records; every test was mutation-checked RED.
+
+| Bug id       | New property test                                                                                        | Property asserted                                                        |
+| ------------ | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| `C-e6380c1e` | `test_paged_cache_generation_dedup_round59.py::test_paged_attention_forward_handles_empty_or_oob_blocks` | an empty/OOB block gather yields finite zeros instead of crashing        |
+| `C-e1fcbfb3` | `test_paged_cache_generation_dedup_round59.py::test_eager_backend_forwards_use_cache`                    | EagerGenerationBackend.batch_generate forwards config.use_cache          |
+| `C-f08bb93f` | `test_paged_cache_generation_dedup_round59.py::test_dedup_reset_cross_run_seen_recycles_corpus`          | reset_cross_run_seen re-yields a recycled corpus keeping per-pass dedup  |
+| `C-aacacad6` | `test_paged_cache_generation_dedup_round59.py::test_free_hitting_sequence_preserves_owner_prefix`        | only the current owner's free() invalidates a prefix entry               |
+| `C-cf885ccb` | `test_paged_cache_generation_dedup_round59.py::test_engine_greedy_matches_eager_reference`               | engine causal mask built from real positions matches eager greedy output |
+
 ### Round-58 additions (4 records)
 
 Round 58 converted 4 `example-guard` records; every test was mutation-checked RED.
@@ -1186,7 +1198,7 @@ Round 15 added `batch-stop-decodes-whole-characters`: the `batch_generate` stop 
   unlinked, so the 542 total is an upper bound on distinct defects.
 - Rounds 2-14 selected cheap, CPU-only, pure-function/state-machine defects. The 119
   converted records are those where the fix commit's diff gives a small, portable mutation;
-  the remaining 123 example-guard records are fix commits whose trigger needs HTTP, IO,
+  the remaining 118 example-guard records are fix commits whose trigger needs HTTP, IO,
   distributed collectives or a real model forward. Every guard record is mapped to a test
   (property test or the guard's own regression test) and covered by the mutation matrix.
 - Root cause/impact for commit records are extracted from the commit body's first two

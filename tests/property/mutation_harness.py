@@ -1067,6 +1067,49 @@ CUSTOM_MUTATIONS: tuple[Mutation, ...] = (
             f"{PROPERTY_TESTS}/test_quant_hf_config_round13.py::test_the_published_dtype_falls_back_to_the_embedding_for_a_quantized_head",
         ),
     ),
+    # --- round 59: empty paged blocks, use_cache forwarding, dedup recycle,
+    # prefix ownership and causal mask from real positions ---
+    Mutation(
+        "paged-attention-empty-block-guard",
+        "src/llm/core/paged_attention/attention.py",
+        "        if k_seq:\n            k_full = torch.cat(k_seq, dim=1)\n            v_full = torch.cat(v_seq, dim=1)\n        else:",
+        "        if True:\n            k_full = torch.cat(k_seq, dim=1)\n            v_full = torch.cat(v_seq, dim=1)\n        else:",
+        (
+            f"{PROPERTY_TESTS}/test_paged_cache_generation_dedup_round59.py::test_paged_attention_forward_handles_empty_or_oob_blocks",
+        ),
+    ),
+    Mutation(
+        "eager-backend-forwards-use-cache",
+        "src/llm/generation/backends.py",
+        "            use_cache=config.use_cache,\n            stop=config.stop,\n        )",
+        "            stop=config.stop,\n        )",
+        (f"{PROPERTY_TESTS}/test_paged_cache_generation_dedup_round59.py::test_eager_backend_forwards_use_cache",),
+    ),
+    Mutation(
+        "dedup-reset-cross-run-seen",
+        "src/llm/data/sources.py",
+        "        self._persisted = set()\n\n    def _should_persist_writes",
+        "        pass\n\n    def _should_persist_writes",
+        (
+            f"{PROPERTY_TESTS}/test_paged_cache_generation_dedup_round59.py::test_dedup_reset_cross_run_seen_recycles_corpus",
+        ),
+    ),
+    Mutation(
+        "paged-kv-prefix-owner-guard",
+        "src/llm/core/paged_attention/paged_kv_cache.py",
+        "            if prefix_hash is not None and self._hash_to_owner.get(prefix_hash) == seq_id:",
+        "            if prefix_hash is not None:",
+        (
+            f"{PROPERTY_TESTS}/test_paged_cache_generation_dedup_round59.py::test_free_hitting_sequence_preserves_owner_prefix",
+        ),
+    ),
+    Mutation(
+        "causal-mask-from-real-positions",
+        "src/llm/serving/batch_engine.py",
+        "        run_attn_mask = col_indices > padded_position_ids[:, None, :, None]",
+        "        zero_positions = torch.zeros_like(padded_position_ids)\n        run_attn_mask = col_indices > zero_positions[:, None, :, None]",
+        (f"{PROPERTY_TESTS}/test_paged_cache_generation_dedup_round59.py::test_engine_greedy_matches_eager_reference",),
+    ),
     # --- round 58: queue_full error, context window, step lock and ONNX
     # half-precision LayerNorm typing ---
     Mutation(

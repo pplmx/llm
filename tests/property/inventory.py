@@ -490,6 +490,12 @@ MANUAL_PROPERTY_COVERAGE: dict[str, str] = {
     "C-195d8644": "tests/property/test_serving_onnx_thread_round58.py::test_context_window_rejects_engineless_over_budget",
     "C-2c03a44d": "tests/property/test_serving_onnx_thread_round58.py::test_step_is_serialized_under_concurrent_calls",
     "C-0c524b38": "tests/property/test_serving_onnx_thread_round58.py::test_onnx_half_export_loads_in_onnxruntime",
+    # Round 59
+    "C-e6380c1e": "tests/property/test_paged_cache_generation_dedup_round59.py::test_paged_attention_forward_handles_empty_or_oob_blocks",
+    "C-e1fcbfb3": "tests/property/test_paged_cache_generation_dedup_round59.py::test_eager_backend_forwards_use_cache",
+    "C-f08bb93f": "tests/property/test_paged_cache_generation_dedup_round59.py::test_dedup_reset_cross_run_seen_recycles_corpus",
+    "C-aacacad6": "tests/property/test_paged_cache_generation_dedup_round59.py::test_free_hitting_sequence_preserves_owner_prefix",
+    "C-cf885ccb": "tests/property/test_paged_cache_generation_dedup_round59.py::test_engine_greedy_matches_eager_reference",
 }
 
 
