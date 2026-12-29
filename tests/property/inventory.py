@@ -444,6 +444,12 @@ MANUAL_PROPERTY_COVERAGE: dict[str, str] = {
     "C-cffdc7c5": "tests/property/test_serving_peft_rejection_round50.py::test_stream_generator_counts_decoded_tokens_per_chunk",
     "C-06d2de89": "tests/property/test_serving_peft_rejection_round50.py::test_model_state_dict_normalises_peft_wrappers",
     "C-b675acfe": "tests/property/test_serving_peft_rejection_round50.py::test_rejection_sample_rejects_empty_keep_set",
+    # Round 51
+    "C-c400b6a9": "tests/property/test_hash_tokcount_marker_stop_round51.py::test_prefix_hash_accepts_large_token_ids",
+    "C-0baffa87": "tests/property/test_hash_tokcount_marker_stop_round51.py::test_batch_generate_token_count_is_tokenizer_tokens",
+    "C-6e085275": "tests/property/test_hash_tokcount_marker_stop_round51.py::test_token_count_counts_special_marker_as_one",
+    "C-d8181047": "tests/property/test_hash_tokcount_marker_stop_round51.py::test_batch_generate_stop_path_assembles_multibyte_text",
+    "C-77fd3342": "tests/property/test_hash_tokcount_marker_stop_round51.py::test_slot_allocator_exhaustion_raises_no_free_slots",
 }
 
 

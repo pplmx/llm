@@ -1067,6 +1067,49 @@ CUSTOM_MUTATIONS: tuple[Mutation, ...] = (
             f"{PROPERTY_TESTS}/test_quant_hf_config_round13.py::test_the_published_dtype_falls_back_to_the_embedding_for_a_quantized_head",
         ),
     ),
+    # --- round 51: 4-byte token hashing, tokenizer-aware counts, marker counts,
+    # multi-byte stop decoding and KV-slot backpressure ---
+    Mutation(
+        "prefix-hash-4byte-ids",
+        "src/llm/serving/batch_engine.py",
+        '        return hashlib.sha256(array.array("i", tokens).tobytes()).hexdigest()',
+        "        return hashlib.sha256(bytes(tokens)).hexdigest()",
+        (f"{PROPERTY_TESTS}/test_hash_tokcount_marker_stop_round51.py::test_prefix_hash_accepts_large_token_ids",),
+    ),
+    Mutation(
+        "batch-generate-token-count-tokens",
+        "src/llm/serving/routers/generate.py",
+        "            GenerationResponse(generated_text=text, token_count=_token_count(text))",
+        "            GenerationResponse(generated_text=text, token_count=len(text))",
+        (
+            f"{PROPERTY_TESTS}/test_hash_tokcount_marker_stop_round51.py::test_batch_generate_token_count_is_tokenizer_tokens",
+        ),
+    ),
+    Mutation(
+        "token-count-special-marker-one",
+        "src/llm/serving/routers/generate.py",
+        '    for marker in markers:\n        occurrences = rest.count(marker)\n        if not occurrences:\n            continue\n        total += occurrences  # one token per occurrence\n        rest = rest.replace(marker, "")\n    if rest:\n        total += _plain_token_count(encoder, rest)\n    return total',
+        "    return _plain_token_count(encoder, text)",
+        (f"{PROPERTY_TESTS}/test_hash_tokcount_marker_stop_round51.py::test_token_count_counts_special_marker_as_one",),
+    ),
+    Mutation(
+        "batch-stop-incremental-decoder",
+        "src/llm/generation/eager.py",
+        "            decoder = IncrementalDecoder(tokenizer)\n            gen_start = len(encoded_prompts[i])\n            for tid in generated_ids[i][gen_start:]:\n                generated_part += decoder.push(tid)\n                truncated = False\n                for s in stops:\n                    if generated_part.endswith(s):\n                        generated_part = generated_part[: -len(s)]\n                        truncated = True\n                        break\n                if truncated:\n                    break\n            generated_part += decoder.finalize()",
+        "            gen_start = len(encoded_prompts[i])\n            for tid in generated_ids[i][gen_start:]:\n                generated_part += tokenizer.decode([tid])\n                truncated = False\n                for s in stops:\n                    if generated_part.endswith(s):\n                        generated_part = generated_part[: -len(s)]\n                        truncated = True\n                        break\n                if truncated:\n                    break",
+        (
+            f"{PROPERTY_TESTS}/test_hash_tokcount_marker_stop_round51.py::test_batch_generate_stop_path_assembles_multibyte_text",
+        ),
+    ),
+    Mutation(
+        "slot-allocator-no-free-slots-error",
+        "src/llm/serving/batch_engine.py",
+        '            raise NoFreeSlotsError(f"all {self.total_slots} KV cache slots are in use")',
+        '            raise RuntimeError(f"all {self.total_slots} KV cache slots are in use")',
+        (
+            f"{PROPERTY_TESTS}/test_hash_tokcount_marker_stop_round51.py::test_slot_allocator_exhaustion_raises_no_free_slots",
+        ),
+    ),
     # --- round 50: EOS exclusion, prompt-echo strip, streamed token counts,
     # PEFT-free checkpoint keys and empty rejection sets ---
     Mutation(

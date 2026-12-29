@@ -35,8 +35,8 @@ uv run python tests/property/mutation_harness.py    # mutation matrix
 | `CHANGELOG.md` `### Fixed` bullets | 32 unique | 28 code entries | 4 non-code  |
 
 **Total records: 542** (51 guard records `G-*`, 480 commit records `C-*`, 11 changelog-only
-records `CH-*`). Of these, **351 are `property-testable`**: all 51 guard-verified defects plus
-300 records converted from `example-guard`/`unclassified` over rounds 2-50.
+records `CH-*`). Of these, **356 are `property-testable`**: all 51 guard-verified defects plus
+305 records converted from `example-guard`/`unclassified` over rounds 2-51.
 
 Rules, all mechanical (implemented in `tests/property/inventory.py`):
 
@@ -92,16 +92,16 @@ housekeeping rather than a runtime defect).
 
 | Status              | Records | Meaning                                                       |
 | ------------------- | ------- | ------------------------------------------------------------- |
-| `property-testable` | 351     | Covered by a hypothesis property or a guard's regression test |
-| `example-guard`     | 161     | An example/behavioural regression test exists; not converted  |
+| `property-testable` | 356     | Covered by a hypothesis property or a guard's regression test |
+| `example-guard`     | 156     | An example/behavioural regression test exists; not converted  |
 | `unclassified`      | 30      | No test located for the record                                |
 | `non-code`          | 0       | Excluded — see section 2; never emitted as a record           |
 
-`example-guard` is now 161 commit records whose commit shipped a regression test in the
+`example-guard` is now 156 commit records whose commit shipped a regression test in the
 same change; every guard record is mapped. `unclassified` is 19 `src/`-touching fix
 commits with no test in the tree plus the 11 unlinked changelog-only records.
 
-## 4. Property-testable defects (351)
+## 4. Property-testable defects (356)
 
 One representative test per record; 99 further test functions in the same files support
 these entries without being individually claimed (the checker prints them as a note).
@@ -969,6 +969,18 @@ Round 43 converted 5 `example-guard` records; every test was mutation-checked RE
 | `C-469fcf5d` | `test_runtime_checkpoint_data_round43.py::test_resume_rejects_mismatched_model_config`                     | resume rejects a stored model_config that differs from the run       |
 | `C-9d894624` | `test_runtime_checkpoint_data_round43.py::test_resume_structural_mismatch_raises_not_scratch`              | state-dict shape mismatch raises instead of restarting from scratch  |
 
+### Round-51 additions (5 records)
+
+Round 51 converted 5 `example-guard` records; every test was mutation-checked RED.
+
+| Bug id       | New property test                                                                                   | Property asserted                                                        |
+| ------------ | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| `C-c400b6a9` | `test_hash_tokcount_marker_stop_round51.py::test_prefix_hash_accepts_large_token_ids`               | hash_tokens accepts ids beyond 255 deterministically                     |
+| `C-0baffa87` | `test_hash_tokcount_marker_stop_round51.py::test_batch_generate_token_count_is_tokenizer_tokens`    | /batch_generate token_count is tokenizer tokens, not len(text)           |
+| `C-6e085275` | `test_hash_tokcount_marker_stop_round51.py::test_token_count_counts_special_marker_as_one`          | each special-marker occurrence in mixed text counts as one token         |
+| `C-d8181047` | `test_hash_tokcount_marker_stop_round51.py::test_batch_generate_stop_path_assembles_multibyte_text` | batch_generate stop decoding assembles split multi-byte characters       |
+| `C-77fd3342` | `test_hash_tokcount_marker_stop_round51.py::test_slot_allocator_exhaustion_raises_no_free_slots`    | pool exhaustion raises typed NoFreeSlotsError for retryable backpressure |
+
 ### Round-50 additions (5 records)
 
 Round 50 converted 5 `example-guard` records; every test was mutation-checked RED.
@@ -1092,7 +1104,7 @@ Round 15 added `batch-stop-decodes-whole-characters`: the `batch_generate` stop 
   unlinked, so the 542 total is an upper bound on distinct defects.
 - Rounds 2-14 selected cheap, CPU-only, pure-function/state-machine defects. The 119
   converted records are those where the fix commit's diff gives a small, portable mutation;
-  the remaining 161 example-guard records are fix commits whose trigger needs HTTP, IO,
+  the remaining 156 example-guard records are fix commits whose trigger needs HTTP, IO,
   distributed collectives or a real model forward. Every guard record is mapped to a test
   (property test or the guard's own regression test) and covered by the mutation matrix.
 - Root cause/impact for commit records are extracted from the commit body's first two
