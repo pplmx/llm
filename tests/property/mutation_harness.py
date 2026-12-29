@@ -1067,6 +1067,45 @@ CUSTOM_MUTATIONS: tuple[Mutation, ...] = (
             f"{PROPERTY_TESTS}/test_quant_hf_config_round13.py::test_the_published_dtype_falls_back_to_the_embedding_for_a_quantized_head",
         ),
     ),
+    # --- round 49: top_p no-op filter, HF tokenizer path validation,
+    # dedup warning, SlotPrefixCache LRU promotion and safe-globals retry ---
+    Mutation(
+        "sampling-top-p-noop-above-one",
+        "src/llm/generation/sampling.py",
+        "    if top_p is not None and top_p <= 0:",
+        "    if top_p is not None and not (0.0 < top_p < 1.0):",
+        (f"{PROPERTY_TESTS}/test_sampling_tokenizer_data_round49.py::test_top_p_at_or_above_one_is_a_noop_filter",),
+    ),
+    Mutation(
+        "tokenizer-factory-hf-path-required",
+        "src/llm/runtime/tokenizer_factory.py",
+        '        if getattr(config, "tokenizer_type", None) == "hf":\n            raise ValueError("tokenizer_path must be specified for HF tokenizer.")\n',
+        "",
+        (f"{PROPERTY_TESTS}/test_sampling_tokenizer_data_round49.py::test_serving_config_hf_requires_tokenizer_path",),
+    ),
+    Mutation(
+        "streaming-dedup-inmemory-warning",
+        "src/llm/data/modules/streaming.py",
+        '        if isinstance(text_source, DedupTextSource) and not text_source.write_seen_hashes:\n            logger.warning(\n                "DedupTextSource is running with in-memory only state "\n                "(write_seen_hashes=False). Checkpoint resume re-creates the source, "\n                "so previously-deduplicated records will be re-processed after a resume. "\n                "Set data.seen_hashes_path + data.write_seen_hashes=True for cross-run "\n                "dedup consistency."\n            )\n',
+        "",
+        (
+            f"{PROPERTY_TESTS}/test_sampling_tokenizer_data_round49.py::test_streaming_dedup_without_persisted_state_warns",
+        ),
+    ),
+    Mutation(
+        "slot-prefix-cache-lru-promotion",
+        "src/llm/serving/batch_engine.py",
+        "        key = self.hash_tokens(tokens)\n        if key in self._entries:\n            # Promote to most-recently-used so LRU eviction evicts the\n            # correct entry.\n            self._entries.move_to_end(key)\n            return self._entries[key]\n        return None",
+        "        key = self.hash_tokens(tokens)\n        return self._entries.get(key)",
+        (f"{PROPERTY_TESTS}/test_sampling_tokenizer_data_round49.py::test_slot_prefix_cache_get_promotes_to_mru",),
+    ),
+    Mutation(
+        "safe-globals-partial-retryable",
+        "src/llm/utils/serialization.py",
+        '    if failures:\n        logger.warning(\n            "safe-globals allowlist is PARTIAL: %d submodule(s) failed to import "\n            "(soft deps absent, or a broken module). Registration is NOT finalised "\n            "so the next call retries. First failures: %s",\n            len(failures),\n            "; ".join(failures[:5]),\n        )\n    else:\n        _SAFE_GLOBALS_REGISTERED = True',
+        "    _SAFE_GLOBALS_REGISTERED = True",
+        (f"{PROPERTY_TESTS}/test_sampling_tokenizer_data_round49.py::test_safe_globals_partial_walk_is_retryable",),
+    ),
     # --- round 48: forward failure FINISHED, paged KV layer scoping,
     # prefix-cache invalidation, host device resolution and MoE DDP ---
     Mutation(

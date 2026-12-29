@@ -432,6 +432,12 @@ MANUAL_PROPERTY_COVERAGE: dict[str, str] = {
     "C-1c8f633d": "tests/property/test_serving_paged_kv_device_round48.py::test_paged_kv_free_invalidates_prefix_entries",
     "C-397933fd": "tests/property/test_serving_paged_kv_device_round48.py::test_default_device_resolves_to_host",
     "C-2bbae338": "tests/property/test_serving_paged_kv_device_round48.py::test_ddp_enables_unused_parameters_for_moe",
+    # Round 49
+    "C-0a28fe82": "tests/property/test_sampling_tokenizer_data_round49.py::test_top_p_at_or_above_one_is_a_noop_filter",
+    "C-86d797c7": "tests/property/test_sampling_tokenizer_data_round49.py::test_serving_config_hf_requires_tokenizer_path",
+    "C-34cabf22": "tests/property/test_sampling_tokenizer_data_round49.py::test_streaming_dedup_without_persisted_state_warns",
+    "C-7c3e24c9": "tests/property/test_sampling_tokenizer_data_round49.py::test_slot_prefix_cache_get_promotes_to_mru",
+    "C-7ff8a32a": "tests/property/test_sampling_tokenizer_data_round49.py::test_safe_globals_partial_walk_is_retryable",
 }
 
 

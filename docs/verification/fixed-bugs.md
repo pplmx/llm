@@ -35,8 +35,8 @@ uv run python tests/property/mutation_harness.py    # mutation matrix
 | `CHANGELOG.md` `### Fixed` bullets | 32 unique | 28 code entries | 4 non-code  |
 
 **Total records: 542** (51 guard records `G-*`, 480 commit records `C-*`, 11 changelog-only
-records `CH-*`). Of these, **341 are `property-testable`**: all 51 guard-verified defects plus
-290 records converted from `example-guard`/`unclassified` over rounds 2-48.
+records `CH-*`). Of these, **346 are `property-testable`**: all 51 guard-verified defects plus
+295 records converted from `example-guard`/`unclassified` over rounds 2-49.
 
 Rules, all mechanical (implemented in `tests/property/inventory.py`):
 
@@ -92,16 +92,16 @@ housekeeping rather than a runtime defect).
 
 | Status              | Records | Meaning                                                       |
 | ------------------- | ------- | ------------------------------------------------------------- |
-| `property-testable` | 341     | Covered by a hypothesis property or a guard's regression test |
-| `example-guard`     | 171     | An example/behavioural regression test exists; not converted  |
+| `property-testable` | 346     | Covered by a hypothesis property or a guard's regression test |
+| `example-guard`     | 166     | An example/behavioural regression test exists; not converted  |
 | `unclassified`      | 30      | No test located for the record                                |
 | `non-code`          | 0       | Excluded — see section 2; never emitted as a record           |
 
-`example-guard` is now 171 commit records whose commit shipped a regression test in the
+`example-guard` is now 166 commit records whose commit shipped a regression test in the
 same change; every guard record is mapped. `unclassified` is 19 `src/`-touching fix
 commits with no test in the tree plus the 11 unlinked changelog-only records.
 
-## 4. Property-testable defects (341)
+## 4. Property-testable defects (346)
 
 One representative test per record; 99 further test functions in the same files support
 these entries without being individually claimed (the checker prints them as a note).
@@ -969,6 +969,18 @@ Round 43 converted 5 `example-guard` records; every test was mutation-checked RE
 | `C-469fcf5d` | `test_runtime_checkpoint_data_round43.py::test_resume_rejects_mismatched_model_config`                     | resume rejects a stored model_config that differs from the run       |
 | `C-9d894624` | `test_runtime_checkpoint_data_round43.py::test_resume_structural_mismatch_raises_not_scratch`              | state-dict shape mismatch raises instead of restarting from scratch  |
 
+### Round-49 additions (5 records)
+
+Round 49 converted 5 `example-guard` records; every test was mutation-checked RED.
+
+| Bug id       | New property test                                                                             | Property asserted                                                            |
+| ------------ | --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `C-0a28fe82` | `test_sampling_tokenizer_data_round49.py::test_top_p_at_or_above_one_is_a_noop_filter`        | top_p>=1.0 is a no-op filter equal to top_p=None, top_p<=0 rejected          |
+| `C-86d797c7` | `test_sampling_tokenizer_data_round49.py::test_serving_config_hf_requires_tokenizer_path`     | tokenizer_type='hf' with no path raises ValueError                           |
+| `C-34cabf22` | `test_sampling_tokenizer_data_round49.py::test_streaming_dedup_without_persisted_state_warns` | in-memory-only dedup warns about resume re-processing at setup               |
+| `C-7c3e24c9` | `test_sampling_tokenizer_data_round49.py::test_slot_prefix_cache_get_promotes_to_mru`         | a SlotPrefixCache hit promotes to MRU so eviction drops the true LRU         |
+| `C-7ff8a32a` | `test_sampling_tokenizer_data_round49.py::test_safe_globals_partial_walk_is_retryable`        | partial safe-globals walk warns, stays unpinned and a clean retry repairs it |
+
 ### Round-48 additions (5 records)
 
 Round 48 converted 5 `example-guard` records; every test was mutation-checked RED.
@@ -1068,7 +1080,7 @@ Round 15 added `batch-stop-decodes-whole-characters`: the `batch_generate` stop 
   unlinked, so the 542 total is an upper bound on distinct defects.
 - Rounds 2-14 selected cheap, CPU-only, pure-function/state-machine defects. The 119
   converted records are those where the fix commit's diff gives a small, portable mutation;
-  the remaining 171 example-guard records are fix commits whose trigger needs HTTP, IO,
+  the remaining 166 example-guard records are fix commits whose trigger needs HTTP, IO,
   distributed collectives or a real model forward. Every guard record is mapped to a test
   (property test or the guard's own regression test) and covered by the mutation matrix.
 - Root cause/impact for commit records are extracted from the commit body's first two
