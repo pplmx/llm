@@ -1067,6 +1067,42 @@ CUSTOM_MUTATIONS: tuple[Mutation, ...] = (
             f"{PROPERTY_TESTS}/test_quant_hf_config_round13.py::test_the_published_dtype_falls_back_to_the_embedding_for_a_quantized_head",
         ),
     ),
+    # --- round 54: sklearn F1, engine KV-window bounds, stream error message
+    # and atomic quantize save ---
+    Mutation(
+        "f1-metric-sklearn",
+        "src/llm/evaluation/metrics/accuracy.py",
+        "        f1 = sklearn_metrics.f1_score(references, predictions, average=self.average, zero_division=0)",
+        "        labels = sorted(set(predictions) | set(references), key=str)\n        tp = sum(1 for p, r in zip(predictions, references, strict=True) if p == r and p != 0)\n        score = tp / len(predictions) if predictions else 0.0\n        f1 = score",
+        (f"{PROPERTY_TESTS}/test_f1_engine_error_atomic_round54.py::test_f1_metric_matches_sklearn",),
+    ),
+    Mutation(
+        "generation-bounds-backend-engine",
+        "src/llm/serving/routers/generate.py",
+        '    engine_max = getattr(getattr(backend, "engine", None), "max_seq_len", None)',
+        '    engine_max = getattr(getattr(service, "engine", None), "max_seq_len", None)',
+        (
+            f"{PROPERTY_TESTS}/test_f1_engine_error_atomic_round54.py::test_generation_bounds_reads_backend_engine_window",
+        ),
+    ),
+    Mutation(
+        "stream-generator-fixed-error-message",
+        "src/llm/serving/routers/generate.py",
+        '            yield "Error: stream failed"',
+        '            yield "Error: RuntimeError"',
+        (
+            f"{PROPERTY_TESTS}/test_f1_engine_error_atomic_round54.py::test_stream_generator_error_hides_exception_class_and_counts_partial_tokens",
+        ),
+    ),
+    Mutation(
+        "quantize-atomic-save-temp",
+        "src/llm/cli/quantize.py",
+        '    tmp = output.with_suffix(output.suffix + ".tmp")\n    tmp.unlink(missing_ok=True)\n    torch.save(model_obj, tmp)',
+        '    tmp = output.with_suffix(output.suffix + ".tmp")\n    tmp.unlink(missing_ok=True)\n    torch.save(model_obj, output)',
+        (
+            f"{PROPERTY_TESTS}/test_f1_engine_error_atomic_round54.py::test_atomic_save_leaves_loadable_output_and_no_tmp",
+        ),
+    ),
     # --- round 53: CLI config validation/apply, 413 framing, bare module blob
     # and legacy compile-prefix stripping ---
     Mutation(

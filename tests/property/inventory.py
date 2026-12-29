@@ -462,6 +462,11 @@ MANUAL_PROPERTY_COVERAGE: dict[str, str] = {
     "C-8d958143": "tests/property/test_cli_middleware_loader_round53.py::test_413_sends_complete_envelope_response",
     "C-0d838934": "tests/property/test_cli_middleware_loader_round53.py::test_load_training_checkpoint_detects_bare_module_blob",
     "C-5fc41675": "tests/property/test_cli_middleware_loader_round53.py::test_load_training_checkpoint_strips_orig_mod_prefix",
+    # Round 54
+    "C-9274c39f": "tests/property/test_f1_engine_error_atomic_round54.py::test_f1_metric_matches_sklearn",
+    "C-5d78ba60": "tests/property/test_f1_engine_error_atomic_round54.py::test_generation_bounds_reads_backend_engine_window",
+    "C-7a08029f": "tests/property/test_f1_engine_error_atomic_round54.py::test_stream_generator_error_hides_exception_class_and_counts_partial_tokens",
+    "C-5a556d5c": "tests/property/test_f1_engine_error_atomic_round54.py::test_atomic_save_leaves_loadable_output_and_no_tmp",
 }
 
 
