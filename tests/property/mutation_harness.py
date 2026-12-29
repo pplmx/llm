@@ -1067,6 +1067,53 @@ CUSTOM_MUTATIONS: tuple[Mutation, ...] = (
             f"{PROPERTY_TESTS}/test_quant_hf_config_round13.py::test_the_published_dtype_falls_back_to_the_embedding_for_a_quantized_head",
         ),
     ),
+    # --- round 60: distributed topology bounds, /v1/models created, RLHF
+    # observers, tokenizer weights_only and streaming world_size resume ---
+    Mutation(
+        "distributed-node-rank-validation",
+        "src/llm/training/core/config.py",
+        "        if self.node_rank >= self.num_nodes:\n            raise ValueError(",
+        "        if False:\n            raise ValueError(",
+        (
+            f"{PROPERTY_TESTS}/test_dist_config_models_rlhf_tok_stream_round60.py::test_distributed_config_rejects_node_rank_past_num_nodes",
+        ),
+    ),
+    Mutation(
+        "models-endpoint-created-field",
+        "src/llm/serving/routers/health.py",
+        '                "created": _SERVER_STARTED_AT,\n',
+        "",
+        (
+            f"{PROPERTY_TESTS}/test_dist_config_models_rlhf_tok_stream_round60.py::test_models_endpoint_emits_created_field",
+        ),
+    ),
+    Mutation(
+        "lr-callback-tolerate-no-optimizer",
+        "src/llm/training/core/callbacks.py",
+        "        optimizer = self.engine.optimizer\n        if optimizer is None:\n            # Custom-loop tasks (PPO/RLHF) own their optimizers inside the\n            # trainer, so ``engine.optimizer`` is deliberately unset — there\n            # is nothing to observe here. Not an error: the\n            # engine validates the standard-loop contract at setup.\n            return",
+        '        optimizer = self.engine.optimizer\n        if optimizer is None:\n            raise RuntimeError("optimizer is not available")',
+        (
+            f"{PROPERTY_TESTS}/test_dist_config_models_rlhf_tok_stream_round60.py::test_lr_scheduler_callback_tolerates_missing_optimizer",
+        ),
+    ),
+    Mutation(
+        "tokenizer-loader-weights-only",
+        "src/llm/runtime/tokenizer_factory.py",
+        '        return torch.load(path, map_location="cpu", weights_only=True)',
+        '        return torch.load(path, map_location="cpu", weights_only=False)',
+        (
+            f"{PROPERTY_TESTS}/test_dist_config_models_rlhf_tok_stream_round60.py::test_tokenizer_loader_refuses_malicious_pickle",
+        ),
+    ),
+    Mutation(
+        "streaming-world-size-validate",
+        "src/llm/data/modules/streaming.py",
+        "        if int(saved_world_size) != self._world_size:\n            raise ValueError(",
+        "        if False:\n            raise ValueError(",
+        (
+            f"{PROPERTY_TESTS}/test_dist_config_models_rlhf_tok_stream_round60.py::test_streaming_module_rejects_world_size_mismatch",
+        ),
+    ),
     # --- round 59: empty paged blocks, use_cache forwarding, dedup recycle,
     # prefix ownership and causal mask from real positions ---
     Mutation(

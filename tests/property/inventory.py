@@ -496,6 +496,12 @@ MANUAL_PROPERTY_COVERAGE: dict[str, str] = {
     "C-f08bb93f": "tests/property/test_paged_cache_generation_dedup_round59.py::test_dedup_reset_cross_run_seen_recycles_corpus",
     "C-aacacad6": "tests/property/test_paged_cache_generation_dedup_round59.py::test_free_hitting_sequence_preserves_owner_prefix",
     "C-cf885ccb": "tests/property/test_paged_cache_generation_dedup_round59.py::test_engine_greedy_matches_eager_reference",
+    # Round 60
+    "C-31fa9b1b": "tests/property/test_dist_config_models_rlhf_tok_stream_round60.py::test_distributed_config_rejects_node_rank_past_num_nodes",
+    "C-4864b4e8": "tests/property/test_dist_config_models_rlhf_tok_stream_round60.py::test_models_endpoint_emits_created_field",
+    "C-5f6257ec": "tests/property/test_dist_config_models_rlhf_tok_stream_round60.py::test_lr_scheduler_callback_tolerates_missing_optimizer",
+    "C-54f7fb98": "tests/property/test_dist_config_models_rlhf_tok_stream_round60.py::test_tokenizer_loader_refuses_malicious_pickle",
+    "C-21054e51": "tests/property/test_dist_config_models_rlhf_tok_stream_round60.py::test_streaming_module_rejects_world_size_mismatch",
 }
 
 

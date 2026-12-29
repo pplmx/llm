@@ -13,7 +13,7 @@
    `training`/`core`/`serving` 等已记录功能域。
 2. **100x** 在可测的 MoE 热路径上成立（99–105x），在 paged kernel / engine 上是 1.4–12x，
    在整仓库/整 serving 上不成立；把局部结果写成全局 100x 会是不实陈述。
-3. **每个已修 Bug 都转成性质测试**是开放集合：542 条记录中 394 条已性质化（其中 51/51 guards + 343 条转换；517 tests），
+3. **每个已修 Bug 都转成性质测试**是开放集合：542 条记录中 399 条已性质化（其中 51/51 guards + 348 条转换；528 tests），
    317 条是已有行为/回归测试及未归类的剩余记录，30 条无行为测试可定位；剩余项不是「跑一个生成器」能安全覆盖的。
 4. **所有隐含不变量**同样是开放集合：已审计 120 条（68 proved、38 tested、14 fixed），
    覆盖主要状态机与数值路径，但不等于整个训练/推理/硬件栈的全部假设。
@@ -34,7 +34,7 @@
 
 - `just test`: 最近全量 **6108 passed, 6 skipped, 1 xfailed**（1605.21s，含 GPU/heavy/e2e；首次运行被主机 OOM 以 exit 137 终止，复跑通过）
 - `just check` / `just ruff` / `just docs` / `just test-doc`: 全绿
-- `tests/property` 517 passed；`tests/verification` 176 passed
+- `tests/property` 528 passed；`tests/verification` 176 passed
 - `check_bug_property_registry.py` / `dead_code_audit.py` / `symbol_dead_code_audit.py`: exit 0
 
 ## 若要真正完成，需要先做出的选择
@@ -61,7 +61,7 @@
 
 Lead 决定把本轮以**可验证交付**收口，而不是宣称四个字面目标已完成：
 
-- 纳入验收：51/51 guards 的性质/回归覆盖；542 条记录中的 394 条性质化；120 条不变量（68 proved、38 tested、14 fixed、0 open）；当前性能结果与全量门禁。
-- 明确不纳入本轮验收：剩余 118 条 example-guard、30 条 unclassified、coverage matrix 的 partial 域、整仓库 100x、删除 50% 功能域。
+- 纳入验收：51/51 guards 的性质/回归覆盖；542 条记录中的 399 条性质化；120 条不变量（68 proved、38 tested、14 fixed、0 open）；当前性能结果与全量门禁。
+- 明确不纳入本轮验收：剩余 113 条 example-guard、30 条 unclassified、coverage matrix 的 partial 域、整仓库 100x、删除 50% 功能域。
 - 理由：这些剩余项要么是不可枚举开放集合，要么与“不破坏任何功能”矛盾；继续增加局部测试不会改变整体可完成性。
 - 因此 timeline 的 100% 表示“本轮可验证交付的计划已完成”，不表示四个字面目标已完成；目标仍保持 blocked，等待用户放宽前提。
