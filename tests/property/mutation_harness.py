@@ -1067,6 +1067,38 @@ CUSTOM_MUTATIONS: tuple[Mutation, ...] = (
             f"{PROPERTY_TESTS}/test_quant_hf_config_round13.py::test_the_published_dtype_falls_back_to_the_embedding_for_a_quantized_head",
         ),
     ),
+    # --- round 58: queue_full error, context window, step lock and ONNX
+    # half-precision LayerNorm typing ---
+    Mutation(
+        "scheduler-typed-queue-full-error",
+        "src/llm/serving/scheduler.py",
+        "                raise QueueFullError(",
+        "                raise RuntimeError(",
+        (
+            f"{PROPERTY_TESTS}/test_serving_onnx_thread_round58.py::test_scheduler_full_queue_raises_typed_queue_full_error",
+        ),
+    ),
+    Mutation(
+        "generation-bounds-engineless",
+        "src/llm/serving/routers/generate.py",
+        '    backend = getattr(service, "backend", None)\n    engine_max = getattr(getattr(backend, "engine", None), "max_seq_len", None)\n    budget_vals = [bound for bound in (model_max_seq, engine_max) if isinstance(bound, int)]\n    if not budget_vals:\n        # No model window surfaced (model without ``max_seq_len``) — nothing\n        # to budget against; the ``max_new_tokens``-only guard above already\n        # ran.\n        return\n    budget = min(budget_vals)',
+        '    backend = getattr(service, "backend", None)\n    engine_max = getattr(getattr(backend, "engine", None), "max_seq_len", None)\n    if not isinstance(engine_max, int):\n        return\n    budget_vals = [bound for bound in (model_max_seq, engine_max) if isinstance(bound, int)]\n    budget = min(budget_vals)',
+        (f"{PROPERTY_TESTS}/test_serving_onnx_thread_round58.py::test_context_window_rejects_engineless_over_budget",),
+    ),
+    Mutation(
+        "step-lock-across-forward",
+        "src/llm/serving/batch_engine.py",
+        "        with self._step_lock:\n            inputs = self._lock_step_pre()\n            if inputs is None:\n                stats = StepStats(scheduled=0, total_active_slots=self.slot_allocator.total_slots)\n            else:\n                result = self._forward_and_sample(inputs)\n                stats = self._lock_step_post(result)\n            if self._on_step is not None:\n                self._on_step(stats)\n        return stats",
+        "        inputs = self._lock_step_pre()\n        if inputs is None:\n            stats = StepStats(scheduled=0, total_active_slots=self.slot_allocator.total_slots)\n        else:\n            result = self._forward_and_sample(inputs)\n            stats = self._lock_step_post(result)\n        if self._on_step is not None:\n            self._on_step(stats)\n        return stats",
+        (f"{PROPERTY_TESTS}/test_serving_onnx_thread_round58.py::test_step_is_serialized_under_concurrent_calls",),
+    ),
+    Mutation(
+        "onnx-layernorm-dtype-normalize",
+        "src/llm/export/onnx.py",
+        "        _normalize_layer_norm_dtypes(output_path)",
+        "        pass",
+        (f"{PROPERTY_TESTS}/test_serving_onnx_thread_round58.py::test_onnx_half_export_loads_in_onnxruntime",),
+    ),
     # --- round 57: mixed-batch KV decode, MLA mask collapse, GGUF fsync,
     # K-quant positive blocks and EarlyStopping resume ---
     Mutation(

@@ -485,6 +485,11 @@ MANUAL_PROPERTY_COVERAGE: dict[str, str] = {
     "C-10ddd93e": "tests/property/test_kvcache_mla_gguf_earlystop_round57.py::test_gguf_writer_fsyncs_before_rename",
     "C-20b4fbfd": "tests/property/test_kvcache_mla_gguf_earlystop_round57.py::test_k_quant_positive_block_roundtrips",
     "C-09aacd08": "tests/property/test_kvcache_mla_gguf_earlystop_round57.py::test_early_stopping_persists_patience_across_resume",
+    # Round 58
+    "C-1855aa38": "tests/property/test_serving_onnx_thread_round58.py::test_scheduler_full_queue_raises_typed_queue_full_error",
+    "C-195d8644": "tests/property/test_serving_onnx_thread_round58.py::test_context_window_rejects_engineless_over_budget",
+    "C-2c03a44d": "tests/property/test_serving_onnx_thread_round58.py::test_step_is_serialized_under_concurrent_calls",
+    "C-0c524b38": "tests/property/test_serving_onnx_thread_round58.py::test_onnx_half_export_loads_in_onnxruntime",
 }
 
 
