@@ -105,7 +105,10 @@ def test_the_known_rename_stays_gone(stale: str) -> None:
     The generic scans above cover this, but an explicit case documents WHY the
     scans exist and gives a readable failure if the name comes back.
     """
-    offenders = [str(p.relative_to(_DOCS.parent)) for p in _all_docs() if stale in p.read_text(errors="ignore")]
+    import re
+
+    pattern = re.compile(rf"\b{re.escape(stale)}\b")
+    offenders = [str(p.relative_to(_DOCS.parent)) for p in _all_docs() if pattern.search(p.read_text(errors="ignore"))]
     assert not offenders, f"docs still mention the removed field {stale!r}: {offenders}"
 
 

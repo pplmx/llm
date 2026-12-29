@@ -140,8 +140,8 @@ GUARDS: tuple[Guard, ...] = (
     Guard(
         name="responses-stream-semaphore",
         source="src/llm/serving/routers/responses.py",
-        fixed="        async with inference_semaphore or _null_cm():\n            with metrics.track_inflight():\n                iterator = _sync_stream_generate(",
-        broken="        if True:\n            with metrics.track_inflight():\n                iterator = _sync_stream_generate(",
+        fixed="            async with inference_semaphore or _null_cm():\n                with metrics.track_inflight():\n                    iterator = _sync_stream_generate(",
+        broken="            if True:\n                with metrics.track_inflight():\n                    iterator = _sync_stream_generate(",
         test="tests/serving/test_stream_timeout.py",
     ),
     Guard(
