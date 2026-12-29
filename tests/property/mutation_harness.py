@@ -1067,6 +1067,51 @@ CUSTOM_MUTATIONS: tuple[Mutation, ...] = (
             f"{PROPERTY_TESTS}/test_quant_hf_config_round13.py::test_the_published_dtype_falls_back_to_the_embedding_for_a_quantized_head",
         ),
     ),
+    # --- round 56: validation-error JSON safety, rank-gated PEFT/dedup writes,
+    # RoPE pre-seed and FSDP knob forwarding ---
+    Mutation(
+        "validation-error-json-safe",
+        "src/llm/serving/errors.py",
+        '        details={"errors": [_json_safe(error) for error in exc.errors()]},',
+        '        details={"errors": list(exc.errors())},',
+        (
+            f"{PROPERTY_TESTS}/test_errors_dedup_peft_export_fsdp_round56.py::test_validation_error_envelope_is_json_serializable",
+        ),
+    ),
+    Mutation(
+        "peft-sidecar-rank0-only",
+        "src/llm/training/core/callbacks.py",
+        '        if getattr(self.engine, "rank", 0) != 0:\n            # Non-rank-0 processes must NOT write the shared sidecar.\n            return\n',
+        "",
+        (f"{PROPERTY_TESTS}/test_errors_dedup_peft_export_fsdp_round56.py::test_peft_sidecar_write_is_rank_zero_only",),
+    ),
+    Mutation(
+        "dedup-seen-rank0-only",
+        "src/llm/data/sources.py",
+        "        if dist.is_available() and dist.is_initialized():\n            return dist.get_rank() == 0\n        return True",
+        "        return True",
+        (
+            f"{PROPERTY_TESTS}/test_errors_dedup_peft_export_fsdp_round56.py::test_dedup_nonzero_rank_does_not_persist_hashes",
+        ),
+    ),
+    Mutation(
+        "torchscript-preseed-rope-cache",
+        "src/llm/export/torchscript.py",
+        "        for module in model.modules():\n            if isinstance(module, RotaryPositionEmbedding):\n                module._update_cos_sin_cache(\n                    example_seq_len, next(model.parameters()).device, next(model.parameters()).dtype\n                )\n",
+        "",
+        (
+            f"{PROPERTY_TESTS}/test_errors_dedup_peft_export_fsdp_round56.py::test_torchscript_export_preseed_rope_cache",
+        ),
+    ),
+    Mutation(
+        "engine-forward-fsdp-knobs",
+        "src/llm/training/core/engine.py",
+        "            fsdp_mixed_precision=self.config.distributed.fsdp_mixed_precision,\n            fsdp_auto_wrap_min_params=self.config.distributed.fsdp_auto_wrap_min_params,\n            fsdp_cpu_offload=self.config.distributed.fsdp_cpu_offload,\n",
+        "",
+        (
+            f"{PROPERTY_TESTS}/test_errors_dedup_peft_export_fsdp_round56.py::test_engine_forwards_fsdp_knobs_to_wrapper",
+        ),
+    ),
     # --- round 55: corpus cycling, chat first token, empty JSONL warning,
     # scheduler lock and prefix-cache invalidation ---
     Mutation(

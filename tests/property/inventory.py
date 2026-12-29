@@ -473,6 +473,12 @@ MANUAL_PROPERTY_COVERAGE: dict[str, str] = {
     "C-37984e81": "tests/property/test_corpus_chat_jsonl_locks_round55.py::test_sft_dataset_warns_when_every_row_skipped",
     "C-f8231df7": "tests/property/test_corpus_chat_jsonl_locks_round55.py::test_scheduler_get_sequence_takes_internal_lock",
     "C-c7ab648a": "tests/property/test_corpus_chat_jsonl_locks_round55.py::test_kv_slot_release_invalidates_prefix_cache",
+    # Round 56
+    "C-0809fd03": "tests/property/test_errors_dedup_peft_export_fsdp_round56.py::test_validation_error_envelope_is_json_serializable",
+    "C-33225185": "tests/property/test_errors_dedup_peft_export_fsdp_round56.py::test_peft_sidecar_write_is_rank_zero_only",
+    "C-562befed": "tests/property/test_errors_dedup_peft_export_fsdp_round56.py::test_dedup_nonzero_rank_does_not_persist_hashes",
+    "C-4aba3077": "tests/property/test_errors_dedup_peft_export_fsdp_round56.py::test_torchscript_export_preseed_rope_cache",
+    "C-0c39ab6f": "tests/property/test_errors_dedup_peft_export_fsdp_round56.py::test_engine_forwards_fsdp_knobs_to_wrapper",
 }
 
 
