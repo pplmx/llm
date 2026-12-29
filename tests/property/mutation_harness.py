@@ -1067,6 +1067,52 @@ CUSTOM_MUTATIONS: tuple[Mutation, ...] = (
             f"{PROPERTY_TESTS}/test_quant_hf_config_round13.py::test_the_published_dtype_falls_back_to_the_embedding_for_a_quantized_head",
         ),
     ),
+    # --- round 45: auth byte compare, flash block kwargs, streaming window tail,
+    # PEFT shape check and periodic-eval state persistence ---
+    Mutation(
+        "auth-constant-time-compare",
+        "src/llm/serving/auth.py",
+        '    return hmac.compare_digest(\n        provided.encode("utf-8", "surrogatepass"),\n        expected.encode("utf-8", "surrogatepass"),\n    )',
+        "    return provided == expected",
+        (f"{PROPERTY_TESTS}/test_auth_flash_stream_peft_round45.py::test_api_key_check_uses_constant_time_comparison",),
+    ),
+    Mutation(
+        "auth-credentials-byte-compare",
+        "src/llm/serving/auth.py",
+        '    return hmac.compare_digest(\n        provided.encode("utf-8", "surrogatepass"),\n        expected.encode("utf-8", "surrogatepass"),\n    )',
+        "    return hmac.compare_digest(provided, expected)",
+        (f"{PROPERTY_TESTS}/test_auth_flash_stream_peft_round45.py::test_credentials_match_accepts_non_ascii",),
+    ),
+    Mutation(
+        "flash-attn-block-kwargs",
+        "src/llm/core/attn/flash_attn.py",
+        "        self.window_size = window_size",
+        "        self.window_size = None",
+        (f"{PROPERTY_TESTS}/test_auth_flash_stream_peft_round45.py::test_flash_attention_accepts_block_kwargs",),
+    ),
+    Mutation(
+        "streaming-window-tail-carried",
+        "src/llm/data/datasets/streaming.py",
+        "                buffer = buffer[self.max_seq_len - self.overlap :]",
+        "                buffer = buffer[self.max_seq_len - self.overlap :] if self.overlap > 0 else []",
+        (f"{PROPERTY_TESTS}/test_auth_flash_stream_peft_round45.py::test_streaming_window_tail_is_not_discarded",),
+    ),
+    Mutation(
+        "load-peft-shape-mismatch-error",
+        "src/llm/core/peft/checkpoint.py",
+        "            if tuple(saved_tensor.shape) != tuple(p.shape):\n                raise RuntimeError(",
+        "            if False:\n                raise RuntimeError(",
+        (
+            f"{PROPERTY_TESTS}/test_auth_flash_stream_peft_round45.py::test_load_peft_shape_mismatch_names_param_and_shapes",
+        ),
+    ),
+    Mutation(
+        "evaluation-callback-state-persisted",
+        "src/llm/training/core/callbacks.py",
+        '        return {"periodic_eval": {"last_eval_step": self._last_eval_step}}',
+        "        return None",
+        (f"{PROPERTY_TESTS}/test_auth_flash_stream_peft_round45.py::test_evaluation_callback_persists_last_eval_step",),
+    ),
     # --- round 44: eval cadence on global_step, batches_seen telemetry,
     # interior micro-step grad norm, flash-attn probe and NaN loss warning ---
     Mutation(

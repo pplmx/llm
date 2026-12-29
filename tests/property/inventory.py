@@ -407,6 +407,13 @@ MANUAL_PROPERTY_COVERAGE: dict[str, str] = {
     "C-80e7d830": "tests/property/test_training_telemetry_flash_round44.py::test_interior_micro_steps_have_no_gradient_norm",
     "C-0cf5d456": "tests/property/test_training_telemetry_flash_round44.py::test_flash_attention_unavailable_raises_import_error",
     "C-97b976ac": "tests/property/test_training_telemetry_flash_round44.py::test_lm_task_warns_on_nan_loss",
+    # Round 45
+    "C-4ef96d64": "tests/property/test_auth_flash_stream_peft_round45.py::test_api_key_check_uses_constant_time_comparison",
+    "C-768e06d2": "tests/property/test_auth_flash_stream_peft_round45.py::test_credentials_match_accepts_non_ascii",
+    "C-f7ada338": "tests/property/test_auth_flash_stream_peft_round45.py::test_flash_attention_accepts_block_kwargs",
+    "C-dd66718c": "tests/property/test_auth_flash_stream_peft_round45.py::test_streaming_window_tail_is_not_discarded",
+    "C-6e1383b3": "tests/property/test_auth_flash_stream_peft_round45.py::test_load_peft_shape_mismatch_names_param_and_shapes",
+    "C-f8631071": "tests/property/test_auth_flash_stream_peft_round45.py::test_evaluation_callback_persists_last_eval_step",
 }
 
 
