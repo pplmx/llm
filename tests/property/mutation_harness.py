@@ -1067,6 +1067,43 @@ CUSTOM_MUTATIONS: tuple[Mutation, ...] = (
             f"{PROPERTY_TESTS}/test_quant_hf_config_round13.py::test_the_published_dtype_falls_back_to_the_embedding_for_a_quantized_head",
         ),
     ),
+    # --- round 48: forward failure FINISHED, paged KV layer scoping,
+    # prefix-cache invalidation, host device resolution and MoE DDP ---
+    Mutation(
+        "serving-forward-failure-finish",
+        "src/llm/serving/batch_engine.py",
+        "            for i, seq in enumerate(inputs.running_sequences):\n                seq.status = RequestState.FINISHED\n                self._release_request_slots(seq.request_id, inputs.batch_slots_list[i])",
+        "            for i, seq in enumerate(inputs.running_sequences):\n                self._release_request_slots(seq.request_id, inputs.batch_slots_list[i])",
+        (f"{PROPERTY_TESTS}/test_serving_paged_kv_device_round48.py::test_forward_failure_marks_sequence_finished",),
+    ),
+    Mutation(
+        "paged-kv-layer-scoped-write",
+        "src/llm/core/paged_attention/paged_kv_cache.py",
+        "            self.k_cache[layer_idx, block_id, :, in_block_start : in_block_start + count, :] = k_transposed[\n                :, :, token_start:token_end, :\n            ]",
+        "            self.k_cache[:, block_id, :, in_block_start : in_block_start + count, :] = k_transposed[\n                :, :, token_start:token_end, :\n            ]",
+        (f"{PROPERTY_TESTS}/test_serving_paged_kv_device_round48.py::test_paged_kv_update_scopes_each_layer",),
+    ),
+    Mutation(
+        "paged-kv-free-prefix-invalidate",
+        "src/llm/core/paged_attention/paged_kv_cache.py",
+        "        if self.prefix_cache is not None:\n            prefix_hash = self._seq_to_hash.pop(seq_id, None)",
+        "        if self.prefix_cache is not None:\n            prefix_hash = None",
+        (f"{PROPERTY_TESTS}/test_serving_paged_kv_device_round48.py::test_paged_kv_free_invalidates_prefix_entries",),
+    ),
+    Mutation(
+        "resolve-device-host-fallback",
+        "src/llm/utils/common.py",
+        '    if device is None or device == "auto":\n        return torch.device("cuda" if torch.cuda.is_available() else "cpu")',
+        '    if device is None or device == "auto":\n        return torch.device("cuda")',
+        (f"{PROPERTY_TESTS}/test_serving_paged_kv_device_round48.py::test_default_device_resolves_to_host",),
+    ),
+    Mutation(
+        "ddp-moe-unused-parameters",
+        "src/llm/training/distributed/parallel.py",
+        "            find_unused_parameters=uses_moe,",
+        "            find_unused_parameters=False,",
+        (f"{PROPERTY_TESTS}/test_serving_paged_kv_device_round48.py::test_ddp_enables_unused_parameters_for_moe",),
+    ),
     # --- round 47: distill RNG scoping, prefix device/dtype, quantized upcast,
     # logit_bias keys and rolling loglikelihood windows ---
     Mutation(

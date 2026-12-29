@@ -426,6 +426,12 @@ MANUAL_PROPERTY_COVERAGE: dict[str, str] = {
     "C-1e448a68": "tests/property/test_distill_peft_quant_eval_round47.py::test_gptq_quantized_layer_accepts_half_input",
     "C-f42daedb": "tests/property/test_distill_peft_quant_eval_round47.py::test_logit_bias_accepts_int_and_str_keys",
     "C-851fbf0b": "tests/property/test_distill_peft_quant_eval_round47.py::test_rolling_loglikelihood_scores_whole_document",
+    # Round 48
+    "C-04b47976": "tests/property/test_serving_paged_kv_device_round48.py::test_forward_failure_marks_sequence_finished",
+    "C-07975cb9": "tests/property/test_serving_paged_kv_device_round48.py::test_paged_kv_update_scopes_each_layer",
+    "C-1c8f633d": "tests/property/test_serving_paged_kv_device_round48.py::test_paged_kv_free_invalidates_prefix_entries",
+    "C-397933fd": "tests/property/test_serving_paged_kv_device_round48.py::test_default_device_resolves_to_host",
+    "C-2bbae338": "tests/property/test_serving_paged_kv_device_round48.py::test_ddp_enables_unused_parameters_for_moe",
 }
 
 
