@@ -1067,6 +1067,47 @@ CUSTOM_MUTATIONS: tuple[Mutation, ...] = (
             f"{PROPERTY_TESTS}/test_quant_hf_config_round13.py::test_the_published_dtype_falls_back_to_the_embedding_for_a_quantized_head",
         ),
     ),
+    # --- round 50: EOS exclusion, prompt-echo strip, streamed token counts,
+    # PEFT-free checkpoint keys and empty rejection sets ---
+    Mutation(
+        "batch-engine-exclude-eos-text",
+        "src/llm/serving/batch_engine.py",
+        "            if eos_ids and token_id in eos_ids:\n                break",
+        "            if False:\n                break",
+        (f"{PROPERTY_TESTS}/test_serving_peft_rejection_round50.py::test_batched_engine_excludes_eos_text",),
+    ),
+    Mutation(
+        "generate-route-strip-prompt-echo",
+        "src/llm/serving/routers/generate.py",
+        "    completion = _strip_prompt_echo(request.prompt, generated_text)",
+        "    completion = generated_text",
+        (
+            f"{PROPERTY_TESTS}/test_serving_peft_rejection_round50.py::test_generate_route_strips_prompt_echo_from_response",
+        ),
+    ),
+    Mutation(
+        "stream-generator-decoded-token-count",
+        "src/llm/serving/routers/generate.py",
+        "                        token_count += _token_count(chunk)",
+        "                        token_count += 1",
+        (
+            f"{PROPERTY_TESTS}/test_serving_peft_rejection_round50.py::test_stream_generator_counts_decoded_tokens_per_chunk",
+        ),
+    ),
+    Mutation(
+        "model-state-dict-normalise-peft",
+        "src/llm/training/distributed/parallel.py",
+        "    return _strip_peft_adapter_state(_strip_compile_prefix(state))",
+        "    return _strip_compile_prefix(state)",
+        (f"{PROPERTY_TESTS}/test_serving_peft_rejection_round50.py::test_model_state_dict_normalises_peft_wrappers",),
+    ),
+    Mutation(
+        "rejection-sample-empty-keep-raises",
+        "src/llm/data/modules/rejection_sample.py",
+        "        if kept.shape[0] == 0:",
+        "        if False:",
+        (f"{PROPERTY_TESTS}/test_serving_peft_rejection_round50.py::test_rejection_sample_rejects_empty_keep_set",),
+    ),
     # --- round 49: top_p no-op filter, HF tokenizer path validation,
     # dedup warning, SlotPrefixCache LRU promotion and safe-globals retry ---
     Mutation(

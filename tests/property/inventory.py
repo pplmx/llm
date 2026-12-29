@@ -438,6 +438,12 @@ MANUAL_PROPERTY_COVERAGE: dict[str, str] = {
     "C-34cabf22": "tests/property/test_sampling_tokenizer_data_round49.py::test_streaming_dedup_without_persisted_state_warns",
     "C-7c3e24c9": "tests/property/test_sampling_tokenizer_data_round49.py::test_slot_prefix_cache_get_promotes_to_mru",
     "C-7ff8a32a": "tests/property/test_sampling_tokenizer_data_round49.py::test_safe_globals_partial_walk_is_retryable",
+    # Round 50
+    "C-806754b4": "tests/property/test_serving_peft_rejection_round50.py::test_batched_engine_excludes_eos_text",
+    "C-f068e923": "tests/property/test_serving_peft_rejection_round50.py::test_generate_route_strips_prompt_echo_from_response",
+    "C-cffdc7c5": "tests/property/test_serving_peft_rejection_round50.py::test_stream_generator_counts_decoded_tokens_per_chunk",
+    "C-06d2de89": "tests/property/test_serving_peft_rejection_round50.py::test_model_state_dict_normalises_peft_wrappers",
+    "C-b675acfe": "tests/property/test_serving_peft_rejection_round50.py::test_rejection_sample_rejects_empty_keep_set",
 }
 
 
